@@ -45,3 +45,10 @@ The interaction point for external input. Will allow for game controller input a
 TODO: need to pull in `enginesynth` and convert it to interface with this.
 
 ## Current System Design
+
+
+--- References
+[Porsche E-Shift Explained](https://newsroom.porsche.com/en/2026/products/porsche-e-shift-electromobility-43019.html)
+[Hyundai N e-shift manual](https://ownersmanual.hyundai.com/full_webhelp/NE1N/2026/en_US/id23BS9L00GE9.html)
+[Hyundai N Active Sound+](https://ownersmanual.hyundai.com/full_webhelp/NE1N/2026/en_US/id23BS9L00K4Y.html)
+
