@@ -4,10 +4,21 @@
 //! playstations controller at the time of writing (2026-12-04), however, it is my goal to make it
 //! generic as possible when I have access to more controllers.
 
+use std::time::Duration;
+
 use hidapi::HidDevice;
 
 use crate::controller;
 use watch::WatchSender;
+
+#[derive(Debug, Clone, Copy)]
+pub enum ShiftDirection {
+    Up,
+    Down,
+}
+
+pub const LEFT_BUMPER_MASK: u8 = 0b0001;
+pub const RIGHT_BUMPER_MASK: u8 = 0b0010;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct BumperState(u8);
@@ -43,11 +54,57 @@ impl BumperState {
 #[derive(Default)]
 pub struct DualSenseController {
     bumper_state: BumperState,
+    throttle_state: u8,
+    brake_state: u8,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum DualSenseTriggers {
+    LeftTrigger = 5,
+    RightTrigger = 6,
 }
 
 impl DualSenseController {
+    const LDPAD_X: usize = 1;
+    const LDPAD_Y: usize = 2;
+    const RDPAD_X: usize = 3;
+    const RDPAD_Y: usize = 4;
+    const LEFT_TRIGGER: usize = 5;
+    const RIGHT_TRIGGER: usize = 6;
     const BUMPERS: usize = 9; // index for bumper in input buf.
-    pub fn on_bumper_change<F>(&mut self, buf: &[u8], callback_fn: F)
+
+    pub(crate) fn on_trigger_change<F>(
+        &mut self,
+        trigger: DualSenseTriggers,
+        buf: &[u8],
+        callback_fn: F,
+    ) where
+        F: FnOnce(u8),
+    {
+        let Some(&byte) = buf.get(trigger as usize) else {
+            return;
+        };
+
+        let old_trigger_state = match trigger {
+            DualSenseTriggers::LeftTrigger => self.brake_state,
+            DualSenseTriggers::RightTrigger => self.throttle_state,
+        };
+
+        if byte != old_trigger_state {
+            match trigger {
+                DualSenseTriggers::LeftTrigger => {
+                    self.brake_state = byte;
+                }
+                DualSenseTriggers::RightTrigger => {
+                    self.throttle_state = byte;
+                }
+            }
+
+            callback_fn(byte);
+        }
+    }
+
+    pub(crate) fn on_bumper_change<F>(&mut self, buf: &[u8], callback_fn: F)
     where
         F: FnOnce(BumperState, BumperState),
     {
@@ -111,12 +168,24 @@ pub fn run_controller_event_loop(cfg: EventLoopConfig) -> anyhow::Result<()> {
     let mut buf = [0u8; 10];
 
     // NON-TERMINATING
-    loop {
+    let tick = crossbeam::channel::tick(Duration::from_millis(1));
+
+    while tick.recv_timeout(Duration::from_millis(10)).is_ok() {
         let len = device.read_timeout(&mut buf, MAX_READ_TIMEOUT)?;
 
         if len == 0 {
             continue;
         }
+
+        // brake
+        controller.on_trigger_change(DualSenseTriggers::LeftTrigger, &buf[..len], |val| {
+            brake_tx.send(val);
+        });
+
+        // throttle
+        controller.on_trigger_change(DualSenseTriggers::RightTrigger, &buf[..len], |val| {
+            throttle_tx.send(val);
+        });
 
         controller.on_bumper_change(&buf[..len], |old, new| {
             bumper_tx.send(new.0);
