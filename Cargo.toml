@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["bshift-core", "enginesynth-sim"]
+members = ["bshift-core", "enginesynth-sim", "bshift-service"]
+
 
 [workspace.package]
 version = "0.1.0"
