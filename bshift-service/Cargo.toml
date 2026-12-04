@@ -4,3 +4,10 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+bshift-core = { path = "../bshift-core" }
+enginesynth-sim = { path = "../enginesynth-sim" }
+crossbeam.workspace = true
+anyhow.workspace = true
+watch.workspace = true
+rodio = "0.23.0"
+cpal = "0.18.2"
