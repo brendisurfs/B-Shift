@@ -4,5 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+tracing_subscriber.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+hidapi.workspace = true
 serde.workspace = true
 uom.workspace = true
