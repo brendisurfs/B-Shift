@@ -1,4 +1,5 @@
 #![allow(unused)]
+mod controller;
 
 use std::f64::consts::PI;
 use uom::si::f64::{AngularVelocity, Length, Power, Torque, Velocity};
