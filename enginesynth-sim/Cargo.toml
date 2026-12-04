@@ -1,0 +1,11 @@
+[package]
+name = "enginesynth-sim"
+version.workspace = true
+edition.workspace = true
+description = "Real-time engine sound simulation from 1D gas dynamics (library port of enginesynth's sim crate)"
+license = "MIT"
+build = "build.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
