@@ -5,8 +5,10 @@ edition.workspace = true
 
 [dependencies]
 tracing-subscriber.workspace = true
+crossbeam.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
 hidapi.workspace = true
 serde.workspace = true
 uom.workspace = true
+watch.workspace = true
