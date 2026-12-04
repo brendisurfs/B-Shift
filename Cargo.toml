@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["bshift-core"]
+members = ["bshift-core", "enginesynth-sim"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,3 +9,8 @@ edition = "2024"
 [workspace.dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 uom = "0.38.0"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
