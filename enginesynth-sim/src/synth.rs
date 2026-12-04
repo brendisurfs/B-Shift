@@ -34,7 +34,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::UnknownPreset(id) => write!(f, "unknown engine preset '{id}'"),
-            Error::BadDefinition { preset, reason } => write!(f, "engine definition '{preset}' is invalid: {reason}"),
+            Error::BadDefinition { preset, reason } => {
+                write!(f, "engine definition '{preset}' is invalid: {reason}")
+            }
             Error::BadStartRpm => write!(f, "start_rpm must be finite"),
         }
     }
@@ -72,9 +74,25 @@ pub struct EngineConfig {
     pub start_rpm: f64,
 }
 
+impl Default for EngineConfig {
+    fn default() -> Self {
+        EngineConfig {
+            preset: "ducati_1098_testastretta".into(),
+            quality: QualityPreset::default(),
+            seed: DEFAULT_SEED,
+            start_rpm: 0.0,
+        }
+    }
+}
+
 impl EngineConfig {
     pub fn new(preset: impl Into<String>) -> Self {
-        EngineConfig { preset: preset.into(), quality: QualityPreset::default(), seed: DEFAULT_SEED, start_rpm: 0.0 }
+        EngineConfig {
+            preset: preset.into(),
+            quality: QualityPreset::default(),
+            seed: DEFAULT_SEED,
+            start_rpm: 0.0,
+        }
     }
 }
 
@@ -155,9 +173,21 @@ impl Engine {
                 let s = spec::preset(id).ok()?;
                 let vehicle = s.vehicle.as_ref().map(|v| {
                     let d = Drive::for_engine(&s, 0, 0.0);
-                    VehicleInfo { name: v.name.clone(), kind: v.kind.clone(), mass_kg: d.mass, gear_count: d.gears.len() }
+                    VehicleInfo {
+                        name: v.name.clone(),
+                        kind: v.kind.clone(),
+                        mass_kg: d.mass,
+                        gear_count: d.gears.len(),
+                    }
                 });
-                Some(PresetInfo { id, label: s.label.clone(), cylinders: s.n(), idle_rpm: s.idle, redline_rpm: s.redline, vehicle })
+                Some(PresetInfo {
+                    id,
+                    label: s.label.clone(),
+                    cylinders: s.n(),
+                    idle_rpm: s.idle,
+                    redline_rpm: s.redline,
+                    vehicle,
+                })
             })
             .collect()
     }
@@ -167,8 +197,8 @@ impl Engine {
             return Err(Error::BadStartRpm);
         }
         let spec = spec::preset(&cfg.preset)?;
-        let q = crate::quality(cfg.quality.name());
-        let k = (q.rate / SAMPLE_RATE as f64).round() as usize;
+        let quality = crate::quality(cfg.quality.name());
+        let k = (quality.rate / SAMPLE_RATE as f64).round() as usize;
         let controls = Controls {
             throttle: 0.0,
             brake: 0.0,
@@ -180,8 +210,9 @@ impl Engine {
             blow_off: None,
             whistle: None,
         };
-        let mut e = Engine {
-            sys: System::build(&spec, &q, cfg.seed),
+
+        let mut engine = Engine {
+            sys: System::build(&spec, &quality, cfg.seed),
             spec,
             cfg,
             controls,
@@ -192,15 +223,19 @@ impl Engine {
             fade: 0.0,
             last_rpm: 0.0,
         };
-        let start = e.cfg.start_rpm;
-        e.sys.mode = Mode::Free;
+
+        let start = engine.cfg.start_rpm;
+        engine.sys.mode = Mode::Free;
+
         if start > 0.0 {
-            e.sys.omega = start * PI / 30.0;
+            engine.sys.omega = start * PI / 30.0;
         }
-        e.enter_drive(0, 0.0);
-        e.apply_controls();
-        e.last_rpm = e.sys.rpm();
-        Ok(e)
+
+        engine.enter_drive(0, 0.0);
+        engine.apply_controls();
+        engine.last_rpm = engine.sys.rpm();
+
+        Ok(engine)
     }
 
     /// The engine's own vehicle (or the generic car scaled to the engine), in `gear` (0-based), with the
@@ -263,7 +298,9 @@ impl Engine {
     /// and changes nothing if the vehicle has no such gear, the gear is already engaged, or a shift is
     /// still in progress.
     pub fn shift_to(&mut self, gear: usize) -> bool {
-        let Mode::Drive(d) = &mut self.sys.mode else { return false };
+        let Mode::Drive(d) = &mut self.sys.mode else {
+            return false;
+        };
         if gear == 0 || gear > d.gears.len() || gear - 1 == d.gear || d.shifting > 0.0 {
             return false;
         }
@@ -381,9 +418,12 @@ impl Engine {
     /// Fill `out` with the next block of interleaved stereo `f32`, at [`SAMPLE_RATE`]. A trailing odd
     /// sample is left untouched. Allocation-free, so it is safe to call from an audio callback.
     pub fn render(&mut self, out: &mut [f32]) {
-        let (att, rel) = (1.0 - (-1.0f64 / (0.010 * SAMPLE_RATE as f64)).exp(), 1.0 - (-1.0f64 / (0.250 * SAMPLE_RATE as f64)).exp());
+        let (att, rel) = (
+            1.0 - (-1.0f64 / (0.010 * SAMPLE_RATE as f64)).exp(),
+            1.0 - (-1.0f64 / (0.250 * SAMPLE_RATE as f64)).exp(),
+        );
         let mut diverged = false;
-        for fr in out.chunks_exact_mut(2) {
+        for fr in out.as_chunks_mut::<2>().0 {
             let mut s = [0.0f64; 4];
             for _ in 0..self.k {
                 let o = self.sys.advance();
@@ -409,7 +449,8 @@ impl Engine {
             } else {
                 self.level += (rms.max(1.0) - self.level) * 0.000002;
             }
-            let g = (1.0 / (rms.max(0.01 * self.level) / self.level).sqrt()).min(20.0) * 0.28 / self.level;
+            let g = (1.0 / (rms.max(0.01 * self.level) / self.level).sqrt()).min(20.0) * 0.28
+                / self.level;
             self.fade = (self.fade + 1.0 / 2400.0).min(1.0);
             fr[0] = ((l * g).tanh() * 0.95 * self.fade) as f32;
             fr[1] = ((r * g).tanh() * 0.95 * self.fade) as f32;
@@ -426,11 +467,20 @@ impl Engine {
     fn recover(&mut self) {
         let q = crate::quality(self.cfg.quality.name());
         self.sys = System::build(&self.spec, &q, self.cfg.seed);
-        let rpm = if self.last_rpm.is_finite() { self.last_rpm.max(self.spec.idle) } else { self.spec.idle };
+        let rpm = if self.last_rpm.is_finite() {
+            self.last_rpm.max(self.spec.idle)
+        } else {
+            self.spec.idle
+        };
         self.sys.omega = rpm * PI / 30.0;
         self.enter_drive(self.controls.gear, self.sys.omega);
         self.apply_controls();
-        self.dec = [Decim::new(self.k), Decim::new(self.k), Decim::new(self.k), Decim::new(self.k)];
+        self.dec = [
+            Decim::new(self.k),
+            Decim::new(self.k),
+            Decim::new(self.k),
+            Decim::new(self.k),
+        ];
         self.env = 0.0;
         self.fade = 0.0;
     }
