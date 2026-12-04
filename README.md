@@ -15,20 +15,20 @@ But I am incredibly determined to do this.
 
 ## Goals
 
-- [ ] Create a library that provides the correct calculations for all the necessary units of measurement to emulate a gearbox and engine.
+- [ ] Create a library that provides the correct calculations for all the necessary units of measurement to emulate a gearbox and engine. (IN PROGRESS)
 
-- [ ] Integrate with [enginesynth](https://github.com/joelev/enginesynth) to emulate various engine noises, that can be output to a system audio device.
+- [ ] Integrate with [enginesynth](https://github.com/joelev/enginesynth) to emulate various engine noises, that can be output to a system audio device. (IN PROGRESS)
 
-- [ ] Expose a user-facing service to interface with, allowing people to plug in game controllers, steering wheels, etc.
+- [ ] Expose a user-facing service to interface with, allowing people to plug in game controllers, steering wheels, etc. (TODO)
 
-- [ ] Expose an interface to interact with a CAN bus, allowing for robotics and mechanics enthusiasts to integrate the system into a model electric vehicle project.
+- [ ] Expose an interface to interact with a CAN bus, allowing for robotics and mechanics enthusiasts to integrate the system into a model electric vehicle project. (TODO)
 
-- [ ] Put this whole system on a board.
+- [ ] Put this whole system on a board. (TODO?)
 
 _NOTE_
 
 > I have the intention to put this on a board for embedding into hardware projects, but I have zero clue what I want to target right now.
-> If you read this and have a suggestion, please open an issue. Thank you!
+> If you read this and have a suggestion, please open an issue so we can discuss it and I can learn. Thank you!
 
 ## Pieces
 
@@ -42,10 +42,30 @@ The interaction point for external input. Will allow for game controller input a
 
 ### enginesynth
 
-TODO: need to pull in `enginesynth` and convert it to interface with this.
+`enginesynth-sim` is the `sim` crate of enginesynth (MIT, see `enginesynth-sim/LICENSE`) turned into a library.
+It renders engine audio for a preset engine and its vehicle, driven live by the components in `bshift-core`.
+
+
+> Example:
+
+```rust
+use enginesynth_sim::{Engine, EngineConfig};
+
+let mut engine = Engine::new(EngineConfig::new("honda_k20a"))?;   // see Engine::presets()
+engine.set_throttle(0.8);          // inputs from the controller / CAN bus, any time
+engine.set_mixture(1.1);           // fueling: mixture, overrun fuel, lift-off pops
+engine.shift_to(2);                // B-Shift decides when; the engine only applies the torque cut
+let mut block = [0f32; 960];       // 10 ms of interleaved stereo at SAMPLE_RATE (48 kHz)
+engine.render(&mut block);         // hand this to the audio device
+let rpm = engine.rpm();            // read back for B-Shift's own logic
+```
+
+Shift logic and coordination lives in B-Shift, not in the audio crate. 
+Run its tests with `cargo test --release -p enginesynth-sim`.
 
 ## Current System Design
 
+Please see `SystemDiagram.drawio` for the connection outline. 
 
 --- References
 [Porsche E-Shift Explained](https://newsroom.porsche.com/en/2026/products/porsche-e-shift-electromobility-43019.html)
