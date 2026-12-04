@@ -1,0 +1,127 @@
+//! `controller.rs` holds the logic for reading data off of generic game controllers, such as the
+//! Playstation 5 DualSense controller.
+//! The logic to mask over different trigger/bumper combinations is initially set up for the
+//! playstations controller at the time of writing (2026-12-04), however, it is my goal to make it
+//! generic as possible when I have access to more controllers.
+
+use hidapi::HidDevice;
+
+use crate::controller;
+use watch::WatchSender;
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BumperState(u8);
+
+impl BumperState {
+    const MASK: u8 = 0b1111; // upper bits are Share/Options/L3/R3
+
+    fn from_report_byte(byte: u8) -> Self {
+        Self(byte & Self::MASK)
+    }
+
+    pub fn held(&self, button: u8) -> bool {
+        self.0 & button != 0
+    }
+
+    /// Buttons that went down since `old`.
+    pub fn pressed_since(self, old: Self) -> u8 {
+        self.0 & !old.0
+    }
+
+    /// Buttons that were released since `old`.
+    pub fn released_since(self, old: Self) -> u8 {
+        old.0 & !self.0
+    }
+
+    /// Exact chord, e.g. `L1 | R2`. Match on this for non-overlapping actions.
+    pub fn chord(self) -> u8 {
+        self.0
+    }
+}
+
+// one of the controllers I know how to implement
+#[derive(Default)]
+pub struct DualSenseController {
+    bumper_state: BumperState,
+}
+
+impl DualSenseController {
+    const BUMPERS: usize = 9; // index for bumper in input buf.
+    pub fn on_bumper_change<F>(&mut self, buf: &[u8], callback_fn: F)
+    where
+        F: FnOnce(BumperState, BumperState),
+    {
+        let Some(&byte) = buf.get(Self::BUMPERS) else {
+            return;
+        };
+
+        let old_state = self.bumper_state;
+        let new_state = BumperState::from_report_byte(byte);
+
+        if new_state != old_state {
+            self.bumper_state = new_state;
+            callback_fn(old_state, new_state);
+        }
+    }
+}
+
+/// PS5 DualSense vendor_id
+pub const VID: u16 = 1356;
+
+/// PS5 DualSense product_id
+pub const PID: u16 = 3302;
+
+const MAX_READ_TIMEOUT: i32 = 1000;
+
+/// Connects to the dualsense controller (other controllers will be added later)
+pub fn connect_device() -> anyhow::Result<HidDevice> {
+    let api = hidapi::HidApi::new()?;
+    let device = api.open(VID, PID)?;
+    println!("{:?}", device.get_product_string());
+
+    Ok(device)
+}
+
+pub struct EventLoopConfig {
+    pub device: HidDevice,
+    pub controller: DualSenseController,
+    // send channel to send bumper updates to whoever is listening
+    // just putting u8 for now so that I have something to read, will put a useful value later
+    // after I have thought through the design more.
+    pub bumper_tx: WatchSender<u8>,
+    // Same with throttle and brake, I will replace this with a more appropriate value when  I go back to
+    // revise the system.
+    pub brake_tx: WatchSender<u8>,
+    pub throttle_tx: WatchSender<u8>,
+}
+
+// NOTE: controller will later be generic so that any type of controller that has 4 trigger buttons
+// can be supported, as well as maybe wheels and pedals.
+// For now, as of writing this 2026-12-04, its only a dualsense because thats all i have.
+// TODO: implement a signal that can cancel the loop safely on close.
+pub fn run_controller_event_loop(cfg: EventLoopConfig) -> anyhow::Result<()> {
+    let EventLoopConfig {
+        device,
+        mut controller,
+        bumper_tx,
+        throttle_tx,
+        brake_tx,
+    } = cfg;
+
+    let mut buf = [0u8; 10];
+
+    // NON-TERMINATING
+    loop {
+        let len = device.read_timeout(&mut buf, MAX_READ_TIMEOUT)?;
+
+        if len == 0 {
+            continue;
+        }
+
+        controller.on_bumper_change(&buf[..len], |old, new| {
+            bumper_tx.send(new.0);
+        });
+    }
+
+    todo!("Implement controller event loop")
+}
