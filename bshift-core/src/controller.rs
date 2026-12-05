@@ -145,7 +145,7 @@ pub struct EventLoopConfig {
     // send channel to send bumper updates to whoever is listening
     // just putting u8 for now so that I have something to read, will put a useful value later
     // after I have thought through the design more.
-    pub bumper_tx: WatchSender<u8>,
+    pub shifter_tx: WatchSender<u8>,
     // Same with throttle and brake, I will replace this with a more appropriate value when  I go back to
     // revise the system.
     pub brake_tx: WatchSender<u8>,
@@ -160,7 +160,7 @@ pub fn run_controller_event_loop(cfg: EventLoopConfig) -> anyhow::Result<()> {
     let EventLoopConfig {
         device,
         mut controller,
-        bumper_tx,
+        shifter_tx: bumper_tx,
         throttle_tx,
         brake_tx,
     } = cfg;
