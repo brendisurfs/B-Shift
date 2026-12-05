@@ -7,7 +7,7 @@ use bshift_core::controller::{
     run_controller_event_loop,
 };
 
-use enginesynth_sim::{self, Controls, Engine, EngineConfig};
+use enginesynth_sim::{self, Controls, Engine, EngineConfig, QualityPreset};
 use ringbuf::traits::{Observer, Producer, Split};
 use tracing::Level;
 use watch::channel;
@@ -22,13 +22,13 @@ fn main() -> anyhow::Result<()> {
     tracing::info!("Starting engine");
     let config = EngineConfig {
         preset: "yamaha_r1_crossplane".into(),
-        quality: enginesynth_sim::QualityPreset::Light,
+        quality: QualityPreset::Light,
         ..Default::default()
     };
 
     let controls = Controls {
+        overrun_fuel: 50.0,
         liftoff_pops: 10.0,
-        overrun_fuel: 16.5,
         ..Default::default()
     };
 
