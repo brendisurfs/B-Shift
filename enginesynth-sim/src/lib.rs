@@ -11,7 +11,10 @@ mod wave;
 
 use engine::Quality;
 
-pub use synth::{BlowOff, Engine, EngineConfig, Error, PresetInfo, QualityPreset, RevLimiter, VehicleInfo, DEFAULT_SEED, MIXTURE_MAX, MIXTURE_MIN, SAMPLE_RATE};
+pub use synth::{
+    BlowOff, Controls, DEFAULT_SEED, Engine, EngineConfig, Error, MIXTURE_MAX, MIXTURE_MIN,
+    PresetInfo, QualityPreset, RevLimiter, SAMPLE_RATE, VehicleInfo,
+};
 
 pub fn quality(name: &str) -> Quality {
     // Experiments, off unless asked for:
@@ -53,18 +56,72 @@ pub fn quality(name: &str) -> Quality {
         return q;
     }
     // experiment hook: "m<rate-kHz>c<cfl>" e.g. m96c0.6 = matched grids at 96 kHz, CFL 0.6
-    if let Some(rest) = name.strip_prefix('m') {
-        if let Some((r, c)) = rest.split_once('c') {
-            if let (Ok(r), Ok(c)) = (r.parse::<f64>(), c.parse::<f64>()) {
-                return Quality { rate: r * 1000.0, dx_ex: 0.0, dx_in: 0.0, matched_cfl: c, recon: 0, wave: false, wave_runners: false, f32: false, fast_math: false, rad_fast: false };
-            }
-        }
+    if let Some(rest) = name.strip_prefix('m')
+        && let Some((r, c)) = rest.split_once('c')
+        && let (Ok(r), Ok(c)) = (r.parse::<f64>(), c.parse::<f64>())
+    {
+        return Quality {
+            rate: r * 1000.0,
+            dx_ex: 0.0,
+            dx_in: 0.0,
+            matched_cfl: c,
+            recon: 0,
+            wave: false,
+            wave_runners: false,
+            f32: false,
+            fast_math: false,
+            rad_fast: false,
+        };
     }
     match name {
-        "final" => Quality { rate: 192_000.0, dx_ex: 0.008, dx_in: 0.005, matched_cfl: 0.0, recon: 0, wave: false, wave_runners: false, f32: false, fast_math: false, rad_fast: false },
+        "final" => Quality {
+            rate: 192_000.0,
+            dx_ex: 0.008,
+            dx_in: 0.005,
+            matched_cfl: 0.0,
+            recon: 0,
+            wave: false,
+            wave_runners: false,
+            f32: false,
+            fast_math: false,
+            rad_fast: false,
+        },
         // grids matched to each pipe's gas, for real-time use
-        "live96" => Quality { rate: 96_000.0, dx_ex: 0.0, dx_in: 0.0, matched_cfl: 0.88, recon: 0, wave: false, wave_runners: false, f32: false, fast_math: false, rad_fast: false },
-        "live48" => Quality { rate: 48_000.0, dx_ex: 0.0, dx_in: 0.0, matched_cfl: 0.88, recon: 0, wave: false, wave_runners: false, f32: false, fast_math: false, rad_fast: false },
-        _ => Quality { rate: 96_000.0, dx_ex: 0.016, dx_in: 0.010, matched_cfl: 0.0, recon: 0, wave: false, wave_runners: false, f32: false, fast_math: false, rad_fast: false },
+        "live96" => Quality {
+            rate: 96_000.0,
+            dx_ex: 0.0,
+            dx_in: 0.0,
+            matched_cfl: 0.88,
+            recon: 0,
+            wave: false,
+            wave_runners: false,
+            f32: false,
+            fast_math: false,
+            rad_fast: false,
+        },
+        "live48" => Quality {
+            rate: 48_000.0,
+            dx_ex: 0.0,
+            dx_in: 0.0,
+            matched_cfl: 0.88,
+            recon: 0,
+            wave: false,
+            wave_runners: false,
+            f32: false,
+            fast_math: false,
+            rad_fast: false,
+        },
+        _ => Quality {
+            rate: 96_000.0,
+            dx_ex: 0.016,
+            dx_in: 0.010,
+            matched_cfl: 0.0,
+            recon: 0,
+            wave: false,
+            wave_runners: false,
+            f32: false,
+            fast_math: false,
+            rad_fast: false,
+        },
     }
 }
