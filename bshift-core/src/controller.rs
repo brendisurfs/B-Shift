@@ -4,8 +4,6 @@
 //! playstations controller at the time of writing (2026-12-04), however, it is my goal to make it
 //! generic as possible when I have access to more controllers.
 
-use std::time::Duration;
-
 use crossbeam::channel::Sender;
 use hidapi::HidDevice;
 use tracing::{debug, trace};
