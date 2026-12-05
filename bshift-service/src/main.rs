@@ -9,49 +9,30 @@ use bshift_core::controller::{
 
 use enginesynth_sim::{self, Controls, Engine, EngineConfig};
 use ringbuf::traits::{Observer, Producer, Split};
+use tracing::Level;
 use watch::channel;
 
 use crate::audio::play_audio;
 
-pub struct EngineState {
-    pub gear: usize,
-    pub gear_count: usize,
-}
-
-impl EngineState {
-    pub fn upshift(&mut self) {
-        if self.gear + 1 > self.gear_count {
-            return;
-        }
-        self.gear += 1;
-    }
-
-    pub fn downshift(&mut self) {
-        if let Some(new_gear) = self.gear.checked_sub(1) {
-            self.gear = new_gear;
-        }
-    }
-}
-
 fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt().init();
+    tracing_subscriber::fmt()
+        .with_max_level(Level::DEBUG)
+        .init();
 
     tracing::info!("Starting engine");
     let config = EngineConfig {
         preset: "yamaha_r1_crossplane".into(),
         quality: enginesynth_sim::QualityPreset::Light,
-        start_rpm: 1200.0,
         ..Default::default()
     };
 
     let controls = Controls {
-        overrun_fuel: 50.5,
+        liftoff_pops: 10.0,
+        overrun_fuel: 16.5,
         ..Default::default()
     };
 
     let mut eng = Engine::new(config, controls)?;
-
-    eng.shift_to(0);
 
     let (brake_tx, mut brake_rx) = channel(0u8);
     let (shifter_tx, mut shifter_rx) = channel(0u8);
@@ -59,11 +40,6 @@ fn main() -> anyhow::Result<()> {
 
     let (mut sample_producer, sample_consumer) = ringbuf::HeapRb::<f32>::new(960 * 4).split();
     let _stream = play_audio(sample_consumer)?;
-
-    let mut state = EngineState {
-        gear: eng.gear(),
-        gear_count: eng.gear_count(),
-    };
 
     std::thread::spawn(move || {
         let mut output_buffer = [0.0f32; 960];
@@ -82,15 +58,20 @@ fn main() -> anyhow::Result<()> {
 
                 if is_left && !eng.is_shifting() {
                     tracing::debug!("Shifting down");
-                    state.downshift();
+
+                    if eng.gear().checked_sub(1).is_some_and(|v| v >= 1) {
+                        eng.shift_to(eng.gear() - 1);
+                    }
                 }
 
                 if is_right && !eng.is_shifting() {
                     tracing::debug!("Shifting up");
-                    state.upshift();
+                    if eng.gear() + 1 > eng.gear_count() {
+                        return;
+                    }
+                    eng.shift_to(eng.gear() + 1);
                 }
 
-                eng.shift_to(state.gear);
                 tracing::debug!("Shifted to: {}", eng.gear());
             }
 
