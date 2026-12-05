@@ -1,18 +1,28 @@
-use std::collections::VecDeque;
+use cpal::{
+    Stream,
+    traits::{HostTrait, StreamTrait},
+};
+use ringbuf::traits::Consumer;
+use rodio::DeviceTrait;
 
-use anyhow::anyhow;
-use cpal::traits::{HostTrait, StreamTrait};
-use rodio::{DeviceTrait, Player};
-
-pub fn play_audio(audio_ringbuf: VecDeque<f32>) -> anyhow::Result<()> {
+pub fn play_audio(mut consumer: ringbuf::HeapCons<f32>) -> anyhow::Result<Stream> {
     let host = cpal::default_host();
     let device = host.default_output_device().expect("some device present");
     let config = device.default_output_config()?;
 
-    let stream = device.build_output_stream(config.config(), on_data, on_error, None)?;
+    let stream = device.build_output_stream(
+        config.config(),
+        move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+            let sample_count = consumer.pop_slice(data);
+            data[sample_count..].fill(0.0);
+        },
+        on_error,
+        None,
+    )?;
 
     stream.play()?;
-    Ok(())
+
+    Ok(stream)
 }
 
 fn on_data(data: &mut [f32], _: &cpal::OutputCallbackInfo) {

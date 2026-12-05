@@ -1,8 +1,4 @@
 mod audio;
-use std::{
-    collections::VecDeque,
-    sync::{Arc, Mutex},
-};
 
 use bshift_core::controller::{
     DualSenseController, EventLoopConfig, LEFT_BUMPER_MASK, RIGHT_BUMPER_MASK, connect_device,
@@ -10,7 +6,10 @@ use bshift_core::controller::{
 };
 
 use enginesynth_sim::{self, Engine, EngineConfig};
+use ringbuf::traits::{Producer, Split};
 use watch::channel;
+
+use crate::audio::play_audio;
 
 pub struct State {
     pub gear: usize,
@@ -34,7 +33,9 @@ impl State {
 }
 
 fn main() -> anyhow::Result<()> {
-    println!("Hello, world!");
+    tracing_subscriber::fmt().init();
+
+    tracing::info!("Starting engine");
     let mut eng = Engine::new(EngineConfig {
         preset: "triumph_daytona_675".into(),
         ..Default::default()
@@ -44,9 +45,8 @@ fn main() -> anyhow::Result<()> {
     let (shifter_tx, mut shifter_rx) = channel(0u8);
     let (throttle_tx, mut throttle_rx) = channel(0u8);
 
-    let queue = Arc::new(Mutex::new(VecDeque::<[f32; 128]>::new()));
-
-    let eng_queue = queue.clone();
+    let (mut prod, consumer) = ringbuf::HeapRb::<f32>::new(48_000).split();
+    let _stream = play_audio(consumer)?;
 
     let mut state = State {
         gear: 0,
@@ -54,9 +54,10 @@ fn main() -> anyhow::Result<()> {
     };
 
     std::thread::spawn(move || {
-        let mut out = [0.0f32; 128];
+        let mut out = [0.0f32; 1024];
         loop {
             eng.render(&mut out);
+            prod.push_slice(&out);
 
             if let Some(val) = shifter_rx.get_if_new() {
                 // ignore zero values
@@ -97,7 +98,7 @@ fn main() -> anyhow::Result<()> {
     let config = EventLoopConfig {
         device,
         brake_tx,
-        bumper_tx: shifter_tx,
+        shifter_tx,
         throttle_tx,
         controller,
     };
