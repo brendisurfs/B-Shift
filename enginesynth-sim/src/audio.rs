@@ -1,6 +1,5 @@
 //! Decimation from the simulation rate to 48 kHz, and WAV output.
 
-
 pub struct Decim {
     taps: Vec<f64>,
     buf: Vec<f64>,
@@ -18,15 +17,26 @@ impl Decim {
         let mut sum = 0.0;
         for i in 0..n {
             let x = i as f64 - m as f64;
-            let sinc = if x == 0.0 { 2.0 * fc } else { (2.0 * std::f64::consts::PI * fc * x).sin() / (std::f64::consts::PI * x) };
-            let w = 0.42 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (n - 1) as f64).cos() + 0.08 * (4.0 * std::f64::consts::PI * i as f64 / (n - 1) as f64).cos();
+            let sinc = if x == 0.0 {
+                2.0 * fc
+            } else {
+                (2.0 * std::f64::consts::PI * fc * x).sin() / (std::f64::consts::PI * x)
+            };
+            let w = 0.42 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (n - 1) as f64).cos()
+                + 0.08 * (4.0 * std::f64::consts::PI * i as f64 / (n - 1) as f64).cos();
             taps[i] = sinc * w;
             sum += taps[i];
         }
         for t in taps.iter_mut() {
             *t /= sum;
         }
-        Decim { taps, buf: vec![0.0; n], pos: 0, k, phase: 0 }
+        Decim {
+            taps,
+            buf: vec![0.0; n],
+            pos: 0,
+            k,
+            phase: 0,
+        }
     }
 
     #[inline]
