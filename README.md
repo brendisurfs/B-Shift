@@ -1,5 +1,10 @@
 # B-Shift
 
+
+## Status
+
+Audio comes through, but it sounds very bad. Fixing sample rate and buffer tweaks may do it. DualSense Controller works. 
+
 ## Description
 
 The purpose of this project is to explore an open library for implementing eShift into EVs.

@@ -21,7 +21,6 @@ impl State {
         if self.gear + 1 > self.gear_count {
             return;
         }
-
         self.gear += 1;
     }
 
@@ -54,7 +53,7 @@ fn main() -> anyhow::Result<()> {
     };
 
     std::thread::spawn(move || {
-        let mut out = [0.0f32; 1024];
+        let mut out = [0.0f32; 128];
         loop {
             eng.render(&mut out);
             prod.push_slice(&out);
@@ -69,10 +68,12 @@ fn main() -> anyhow::Result<()> {
                 let is_right = (val & RIGHT_BUMPER_MASK) != 0;
 
                 if is_left {
+                    tracing::debug!("Shifting down");
                     state.downshift();
                 }
 
                 if is_right {
+                    tracing::debug!("Shifting up");
                     state.upshift();
                 }
 
