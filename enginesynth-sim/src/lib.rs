@@ -12,7 +12,7 @@ mod wave;
 use engine::Quality;
 
 pub use synth::{
-    BlowOff, Controls, DEFAULT_SEED, Engine, EngineConfig, Error, MIXTURE_MAX, MIXTURE_MIN,
+    BlowOff, Controls, DEFAULT_SEED, Diagnostics, Engine, EngineConfig, Error, MIXTURE_MAX, MIXTURE_MIN,
     PresetInfo, QualityPreset, RevLimiter, SAMPLE_RATE, VehicleInfo,
 };
 

@@ -76,6 +76,8 @@ pub const LIFT_LINGER: f64 = 0.22;
 /// Heat per kilogram of air relative to a stoichiometric charge. Lean, it follows the fuel;
 /// rich, the air limits it: a little more up to phi 1.1 (lumped charge cooling and extra
 /// product moles), then less as more of the oxygen ends as CO instead of CO2. Estimates.
+/// Never negative: past phi ~5.2 the straight-line fall would release negative heat, drive the
+/// cylinder's energy below zero and turn the wall heat-transfer logs into NaN.
 pub fn mixture_heat(phi: f64) -> f64 {
     if phi <= 1.0 {
         phi
@@ -83,7 +85,7 @@ pub fn mixture_heat(phi: f64) -> f64 {
         let x = 1.0 - (phi - 1.0) / 0.1;
         1.0 + 0.03 * (1.0 - x * x)
     } else {
-        1.03 - 0.25 * (phi - 1.1)
+        (1.03 - 0.25 * (phi - 1.1)).max(0.0)
     }
 }
 
@@ -753,6 +755,20 @@ pub struct Stats {
     pub drive_work: f64,
 }
 
+/// Running totals for diagnosing the simulation from outside. Read-only for the model: nothing in
+/// the physics reads these, so they never change the sound.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct Diag {
+    /// combustion cycles planned (one per cylinder per engine cycle)
+    pub cycles: u64,
+    /// fueled cycles that should have fired (not cut by the limiter) but did not: rich/lean misfires
+    pub misfires: u64,
+    /// cycles that ran on port-wall film alone (injector off)
+    pub film_cycles: u64,
+    /// times a cylinder's energy went non-finite and was reset (a numerical fault caught locally)
+    pub cyl_resets: u64,
+}
+
 pub struct System {
     pub spec: EngineSpec,
     pub pipes: Vec<Pipe>,
@@ -786,6 +802,7 @@ pub struct System {
     vn_state: f64,
     block: [Svf; 3],
     pub stats: Stats,
+    pub diag: Diag,
     pub plenum: Option<usize>,
     pub collectors: Vec<usize>,
     pub max_sub: usize,
@@ -1832,11 +1849,17 @@ impl System {
             vn_state: 0.0,
             block: [Svf::default(); 3],
             stats: Stats::default(),
+            diag: Diag::default(),
             plenum,
             collectors,
             max_sub: 1,
             cam_high: false,
         }
+    }
+
+    /// one cylinder's full-load charge of air, kg
+    pub fn af_charge(&self) -> f64 {
+        self.af_charge
     }
 
     pub fn rpm(&self) -> f64 {
@@ -2476,7 +2499,10 @@ impl System {
                 let mut phi = self.phi;
                 let mut film_phi = 0.0;
                 if self.liftoff > 0.0 {
-                    let x = LIFT_WET * self.liftoff * load.min(1.0);
+                    // The film update below is only stable for x well under 1 (it divides by 1 - x
+                    // and multiplies the film by 1 - k/(1 - x) each cycle). The setter keeps
+                    // liftoff in 0..1, so x <= LIFT_WET; the clamp keeps that true regardless.
+                    let x = (LIFT_WET * self.liftoff * load.min(1.0)).min(LIFT_WET);
                     let evap = cy.film * (1.0 - (-(cy.cyc / self.omega.max(1.0)) / LIFT_TAU).exp());
                     let cmd = if fueled { self.phi * cy.m_fresh } else { 0.0 };
                     if evap > cmd {
@@ -2488,6 +2514,10 @@ impl System {
                         }
                     } else {
                         cy.film += x * (cmd - evap) / (1.0 - x) - evap;
+                    }
+                    // liquid fuel on a wall can't be negative (or NaN)
+                    if !cy.film.is_finite() || cy.film < 0.0 {
+                        cy.film = 0.0;
                     }
                 }
                 cy.pooled = film_phi > 0.0;
@@ -2547,6 +2577,12 @@ impl System {
                     cy.fired = fire && q > 0.0;
                     cy.late = late && fire;
                 }
+                self.diag.cycles += 1;
+                if film_phi > 0.0 {
+                    self.diag.film_cycles += 1;
+                } else if fueled && !(self.limiter && !self.fuel_cut) && !cy.fired {
+                    self.diag.misfires += 1;
+                }
                 cy.planned = true;
                 cy.q_dbg = cy.q_tot;
                 cy.air_last = cy.m_fresh;
@@ -2604,7 +2640,12 @@ impl System {
                 3.26 * cy.clen_pow * (p * 1e-3).powf(0.8) * t.powf(-0.55) * w.max(0.5).powf(0.8)
             };
             cy.e -= h * area * (t - T_CYL_WALL) * dt;
-            if cy.e < 1e-6 {
+            if !cy.e.is_finite() || cy.e < 1e-6 {
+                // NaN fails every comparison: catch it here, in the one cylinder, instead of letting
+                // it spread through the pipes and force a rebuild of the whole simulation
+                if !cy.e.is_finite() {
+                    self.diag.cyl_resets += 1;
+                }
                 cy.e = 1e-6;
             }
             cy.c = c1;
