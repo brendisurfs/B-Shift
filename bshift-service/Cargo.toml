@@ -11,3 +11,6 @@ anyhow.workspace = true
 watch.workspace = true
 rodio = "0.23.0"
 cpal = "0.18.2"
+ringbuf.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
