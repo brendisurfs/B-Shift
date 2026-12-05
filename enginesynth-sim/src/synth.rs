@@ -72,6 +72,7 @@ pub struct EngineConfig {
     pub seed: u64,
     /// starting engine speed, rpm. Zero or less: the engine starts from its resting speed.
     pub start_rpm: f64,
+    pub controls: Controls,
 }
 
 impl Default for EngineConfig {
@@ -81,6 +82,7 @@ impl Default for EngineConfig {
             quality: QualityPreset::default(),
             seed: DEFAULT_SEED,
             start_rpm: 0.0,
+            controls: Controls::default(),
         }
     }
 }
@@ -89,9 +91,9 @@ impl EngineConfig {
     pub fn new(preset: impl Into<String>) -> Self {
         EngineConfig {
             preset: preset.into(),
-            quality: QualityPreset::default(),
             seed: DEFAULT_SEED,
             start_rpm: 0.0,
+            ..Default::default()
         }
     }
 }
@@ -136,18 +138,35 @@ pub enum RevLimiter {
 
 /// Everything the caller sets. Kept apart from the simulation state so a diverged simulation can be
 /// rebuilt and the caller's inputs re-applied.
-#[derive(Clone)]
-struct Controls {
-    throttle: f64,
-    brake: f64,
+#[derive(Debug, Clone)]
+pub struct Controls {
+    pub throttle: f64,
+    pub brake: f64,
     /// 0-based
-    gear: usize,
-    mixture: f64,
-    overrun_fuel: f64,
-    liftoff_pops: f64,
-    limiter: RevLimiter,
-    blow_off: Option<BlowOff>,
-    whistle: Option<f64>,
+    pub gear: usize,
+    pub mixture: f64,
+    /// Range from 0.0 - 100.0
+    pub overrun_fuel: f64,
+    pub liftoff_pops: f64,
+    pub limiter: RevLimiter,
+    pub blow_off: Option<BlowOff>,
+    pub whistle: Option<f64>,
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        Self {
+            throttle: 0.0,
+            brake: 0.0,
+            gear: 0,
+            mixture: 1.0,
+            overrun_fuel: 0.0,
+            liftoff_pops: 0.0,
+            limiter: RevLimiter::Fuel,
+            blow_off: None,
+            whistle: None,
+        }
+    }
 }
 
 pub struct Engine {
@@ -192,25 +211,13 @@ impl Engine {
             .collect()
     }
 
-    pub fn new(cfg: EngineConfig) -> Result<Engine, Error> {
+    pub fn new(cfg: EngineConfig, controls: Controls) -> Result<Engine, Error> {
         if !cfg.start_rpm.is_finite() {
             return Err(Error::BadStartRpm);
         }
         let spec = spec::preset(&cfg.preset)?;
         let quality = crate::quality(cfg.quality.name());
         let k = (quality.rate / SAMPLE_RATE as f64).round() as usize;
-        let controls = Controls {
-            throttle: 0.0,
-            brake: 0.0,
-            gear: 0,
-            mixture: 1.0,
-            overrun_fuel: 0.0,
-            liftoff_pops: 0.0,
-            limiter: RevLimiter::Fuel,
-            blow_off: None,
-            whistle: None,
-        };
-
         let mut engine = Engine {
             sys: System::build(&spec, &quality, cfg.seed),
             spec,
