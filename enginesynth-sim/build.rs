@@ -59,5 +59,6 @@ fn main() {
 
     let out_dir = env::var("OUT_DIR").expect("OUT_DIR env should exist");
     let write_path = PathBuf::from(out_dir).join("defs.rs");
+
     fs::write(write_path, out).expect("file to write cleanly");
 }
