@@ -134,7 +134,7 @@ const MAX_READ_TIMEOUT: i32 = 1000;
 pub fn connect_device() -> anyhow::Result<HidDevice> {
     let api = hidapi::HidApi::new()?;
     let device = api.open(VID, PID)?;
-    println!("{:?}", device.get_product_string());
+    tracing::debug!("{:?}", device.get_product_string());
 
     Ok(device)
 }
