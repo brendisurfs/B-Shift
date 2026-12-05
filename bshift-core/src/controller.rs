@@ -169,9 +169,8 @@ pub fn run_controller_event_loop(cfg: EventLoopConfig) -> anyhow::Result<()> {
     let mut buf = [0u8; 10];
 
     // NON-TERMINATING
-    let tick = crossbeam::channel::tick(Duration::from_millis(1));
 
-    while tick.recv_timeout(Duration::from_millis(10)).is_ok() {
+    loop {
         let len = device.read_timeout(&mut buf, MAX_READ_TIMEOUT)?;
 
         if len == 0 {
