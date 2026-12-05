@@ -6,8 +6,9 @@ use std::{
 };
 
 use bshift_core::controller::{
-    DualSenseController, EventLoopConfig, LEFT_BUMPER_MASK, RIGHT_BUMPER_MASK, connect_device,
-    run_controller_event_loop,
+    DualSenseController, EventLoopConfig,
+    ShiftAction::{self},
+    connect_device, run_controller_event_loop,
 };
 
 use crossbeam::channel::bounded;
@@ -29,7 +30,7 @@ fn main() -> anyhow::Result<()> {
     info!("Starting engine");
 
     let config = EngineConfig {
-        preset: "yamaha_r1_crossplane".into(),
+        preset: "lamborghini_52_v10".into(),
         quality: QualityPreset::Light,
         ..Default::default()
     };
@@ -43,8 +44,8 @@ fn main() -> anyhow::Result<()> {
     let mut eng = Engine::new(config, controls)?;
 
     let (brake_tx, brake_rx) = bounded::<u8>(MAX_CHAN_SIZE);
-    let (shifter_tx, shifter_rx) = bounded::<u8>(MAX_CHAN_SIZE);
     let (throttle_tx, throttle_rx) = bounded::<u8>(MAX_CHAN_SIZE);
+    let (shifter_tx, shifter_rx) = bounded::<ShiftAction>(MAX_CHAN_SIZE);
 
     let (mut sample_producer, sample_consumer) = ringbuf::HeapRb::<f32>::new(960 * 4).split();
     let _stream = play_audio(sample_consumer)?;
@@ -61,23 +62,24 @@ fn main() -> anyhow::Result<()> {
             sample_producer.push_slice(&output_buffer);
 
             // Handle shifting events
-            if let Ok(val) = shifter_rx.try_recv()
-                && val != 0
-            {
-                let is_left = (val & LEFT_BUMPER_MASK) != 0;
-                let is_right = (val & RIGHT_BUMPER_MASK) != 0;
+            // TODO: Handle neutral events later to rev to the moon
+            if let Ok(val) = shifter_rx.try_recv() {
+                match val {
+                    ShiftAction::Down => {
+                        if !eng.is_shifting() && eng.gear().checked_sub(1).is_some_and(|v| v >= 1) {
+                            debug!("Shifting down");
+                            eng.shift_to(eng.gear() - 1);
+                        }
+                    }
 
-                // Downshift
-                if is_left
-                    && !eng.is_shifting()
-                    && eng.gear().checked_sub(1).is_some_and(|v| v >= 1)
-                {
-                    eng.shift_to(eng.gear() - 1);
-                }
+                    ShiftAction::Up => {
+                        if !eng.is_shifting() && eng.gear() < eng.gear_count() {
+                            debug!("Shifting up");
+                            eng.shift_to(eng.gear() + 1);
+                        }
+                    }
 
-                // Upshift
-                if is_right && !eng.is_shifting() && eng.gear() < eng.gear_count() {
-                    eng.shift_to(eng.gear() + 1);
+                    ShiftAction::Neutral => debug!("hit neutral"),
                 }
 
                 debug!("Shifted to: {}", eng.gear());
