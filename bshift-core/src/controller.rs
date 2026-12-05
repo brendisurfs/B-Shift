@@ -215,7 +215,7 @@ pub fn run_controller_event_loop(cfg: EventLoopConfig) -> anyhow::Result<()> {
             };
 
             if shifter_tx.try_send(shift_action).is_err() {
-                tracing::error!("Queue full, skipping event: {shift_action:?}");
+                tracing::warn!("Queue full, dropping event: {shift_action:?}");
             };
         });
     }
