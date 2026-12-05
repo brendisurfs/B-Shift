@@ -10,6 +10,12 @@ pub fn play_audio(mut consumer: ringbuf::HeapCons<f32>) -> anyhow::Result<Stream
     let device = host.default_output_device().expect("some device present");
     let config = device.default_output_config()?;
 
+    tracing::debug!(
+        "Sample rate: {:?} | Chan: {:?}",
+        config.sample_rate(),
+        config.channels()
+    );
+
     let stream = device.build_output_stream(
         config.config(),
         move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
@@ -23,10 +29,6 @@ pub fn play_audio(mut consumer: ringbuf::HeapCons<f32>) -> anyhow::Result<Stream
     stream.play()?;
 
     Ok(stream)
-}
-
-fn on_data(data: &mut [f32], _: &cpal::OutputCallbackInfo) {
-    todo!("Implement reading from buffer into the data")
 }
 
 fn on_error(err: cpal::Error) {
