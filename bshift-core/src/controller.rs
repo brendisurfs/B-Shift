@@ -165,6 +165,7 @@ pub fn run_controller_event_loop(cfg: EventLoopConfig) -> anyhow::Result<()> {
         brake_tx,
     } = cfg;
 
+    // size of the controls coming in
     let mut buf = [0u8; 10];
 
     // NON-TERMINATING
