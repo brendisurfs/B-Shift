@@ -3,7 +3,7 @@
 
 ## Status
 
-Audio comes through, but it sounds very bad. Fixing sample rate and buffer tweaks may do it. DualSense Controller works. 
+Audio comes through and you can use a DualSense controller with it! to run: `cargo r --bin bshift-service --release`. Make sure your controller is plugged in or connected before you run it, or it will not run (hot plugging not configured yet). 
 
 ## Description
 
