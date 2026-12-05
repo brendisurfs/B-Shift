@@ -56,19 +56,16 @@ fn main() -> anyhow::Result<()> {
                 let is_left = (val & LEFT_BUMPER_MASK) != 0;
                 let is_right = (val & RIGHT_BUMPER_MASK) != 0;
 
-                if is_left && !eng.is_shifting() {
-                    tracing::debug!("Shifting down");
-
-                    if eng.gear().checked_sub(1).is_some_and(|v| v >= 1) {
-                        eng.shift_to(eng.gear() - 1);
-                    }
+                // Downshift
+                if is_left
+                    && !eng.is_shifting()
+                    && eng.gear().checked_sub(1).is_some_and(|v| v >= 1)
+                {
+                    eng.shift_to(eng.gear() - 1);
                 }
 
-                if is_right && !eng.is_shifting() {
-                    tracing::debug!("Shifting up");
-                    if eng.gear() + 1 > eng.gear_count() {
-                        return;
-                    }
+                // Upshift
+                if is_right && !eng.is_shifting() && eng.gear() < eng.gear_count() {
                     eng.shift_to(eng.gear() + 1);
                 }
 
