@@ -8,16 +8,19 @@ use std::time::Duration;
 
 use crossbeam::channel::Sender;
 use hidapi::HidDevice;
-use tracing::trace;
+use tracing::{debug, trace};
 
 use crate::controller;
 
-#[derive(Debug, Clone, Copy)]
-pub enum ShiftDirection {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShiftAction {
     Up,
     Down,
+    Neutral,
 }
 
+// The chord to match on shifting to neutral
+const NEUTRAL_CHORD_NUM: u8 = 3;
 pub const LEFT_BUMPER_MASK: u8 = 0b0001;
 pub const RIGHT_BUMPER_MASK: u8 = 0b0010;
 
@@ -107,7 +110,7 @@ impl DualSenseController {
 
     pub(crate) fn on_bumper_change<F>(&mut self, buf: &[u8], callback_fn: F)
     where
-        F: FnOnce(BumperState, BumperState),
+        F: FnOnce(BumperState),
     {
         let Some(&byte) = buf.get(Self::BUMPERS) else {
             return;
@@ -118,8 +121,14 @@ impl DualSenseController {
 
         if new_state != old_state {
             self.bumper_state = new_state;
-            callback_fn(old_state, new_state);
+            callback_fn(new_state);
         }
+    }
+
+    pub fn on_chord<F>(&mut self, buf: &[u8], callback_fn: F)
+    where
+        F: FnOnce(BumperState, BumperState),
+    {
     }
 }
 
@@ -146,7 +155,7 @@ pub struct EventLoopConfig {
     // send channel to send bumper updates to whoever is listening
     // just putting u8 for now so that I have something to read, will put a useful value later
     // after I have thought through the design more.
-    pub shifter_tx: Sender<u8>,
+    pub shifter_tx: Sender<ShiftAction>,
     // Same with throttle and brake, I will replace this with a more appropriate value when  I go back to
     // revise the system.
     pub brake_tx: Sender<u8>,
@@ -161,7 +170,7 @@ pub fn run_controller_event_loop(cfg: EventLoopConfig) -> anyhow::Result<()> {
     let EventLoopConfig {
         device,
         mut controller,
-        shifter_tx: bumper_tx,
+        shifter_tx,
         throttle_tx,
         brake_tx,
     } = cfg;
@@ -192,9 +201,21 @@ pub fn run_controller_event_loop(cfg: EventLoopConfig) -> anyhow::Result<()> {
         });
 
         // paddle shifters
-        controller.on_bumper_change(&buf[..len], |old, new| {
-            if bumper_tx.try_send(new.0).is_ok() {
-                trace!("Bumper event sent");
+        controller.on_bumper_change(&buf[..len], |new| {
+            if new.chord() == NEUTRAL_CHORD_NUM {
+                shifter_tx.send(ShiftAction::Neutral);
+            }
+
+            let shift_action = if (new.0 & LEFT_BUMPER_MASK) != 0 {
+                ShiftAction::Down
+            } else if (new.0 & RIGHT_BUMPER_MASK) != 0 {
+                ShiftAction::Up
+            } else {
+                return;
+            };
+
+            if shifter_tx.try_send(shift_action).is_err() {
+                tracing::error!("Queue full, skipping event: {shift_action:?}");
             };
         });
     }
