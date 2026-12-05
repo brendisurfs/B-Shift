@@ -101,7 +101,8 @@ pub fn mixture_fires(phi: f64) -> f64 {
         let x = x.clamp(0.0, 1.0);
         x * x * (3.0 - 2.0 * x)
     };
-    ss((phi - PHI_LEAN + PHI_BAND) / (2.0 * PHI_BAND)) * ss((PHI_RICH + PHI_BAND - phi) / (2.0 * PHI_BAND))
+    ss((phi - PHI_LEAN + PHI_BAND) / (2.0 * PHI_BAND))
+        * ss((PHI_RICH + PHI_BAND - phi) / (2.0 * PHI_BAND))
 }
 
 /// Unburned fuel and unconsumed air in one exhaust group's collector region.
@@ -162,7 +163,14 @@ pub struct Volume {
 impl Volume {
     pub fn new(name: &str, v: f64, t: f64) -> Self {
         let m = P_ATM / (R_GAS * t) * v;
-        Volume { name: name.into(), m, e: m * CV * t, v, dm: 0.0, de: 0.0 }
+        Volume {
+            name: name.into(),
+            m,
+            e: m * CV * t,
+            v,
+            dm: 0.0,
+            de: 0.0,
+        }
     }
     #[inline]
     pub fn p(&self) -> f64 {
@@ -355,7 +363,10 @@ impl Cylinder {
             let area = 2.0 * v / self.rotor_w + 2.0 * 3.0f64.sqrt() * self.rotor_r * self.rotor_w;
             (area, 0.6 * self.rotor_r * omega / 3.0)
         } else {
-            (2.0 * self.a_p + PI * self.bore * x, 2.0 * stroke * omega / (2.0 * PI))
+            (
+                2.0 * self.a_p + PI * self.bore * x,
+                2.0 * stroke * omega / (2.0 * PI),
+            )
         }
     }
 }
@@ -507,6 +518,14 @@ pub const CG_HL: f64 = 0.2;
 pub const TYRE_SLIP_PEAK: f64 = 0.09;
 /// How fast traction control moves the throttle share, per second per unit of error.
 pub const TC_RATE: f64 = 2.0;
+/// Time constant smoothing the throttle command, s. A step in the throttle (a trigger update, or a shift cut
+/// ending) is otherwise a step in cylinder filling and is heard as a click.
+pub const CMD_SMOOTH_S: f64 = 0.01;
+/// Below this share of idle speed the clutch is let slip and the traction control reset (anti-stall).
+pub const STALL_CLUTCH_SHARE: f64 = 0.6;
+/// Below this share of idle speed the engine is considered dead and is cranked back up to
+/// [`STALL_CLUTCH_SHARE`] of idle, where the idle control can take over.
+pub const STALL_CRANK_SHARE: f64 = 0.25;
 /// On a boosted engine the traction control's trim is spark retard, not throttle: this many degrees
 /// at no trim left (1 - trim of it in general). An estimate, standing in for an ECU's torque cut by
 /// spark: closing the throttle on boost opened the blow-off valve and collapsed the boost.
@@ -515,20 +534,33 @@ pub const TC_RETARD_MAX: f64 = 60.0;
 /// Tyre force as a share of its peak, for a slip ratio (positive when the wheel turns faster than the road).
 pub fn tyre_force(slip: f64) -> f64 {
     let a = slip.abs();
-    let f = if a <= TYRE_SLIP_PEAK { a / TYRE_SLIP_PEAK } else { 1.0 - 0.25 * ((a - TYRE_SLIP_PEAK) / 0.4).min(1.0) };
+    let f = if a <= TYRE_SLIP_PEAK {
+        a / TYRE_SLIP_PEAK
+    } else {
+        1.0 - 0.25 * ((a - TYRE_SLIP_PEAK) / 0.4).min(1.0)
+    };
     if slip < 0.0 { -f } else { f }
 }
 
 /// Tyre friction coefficient for a vehicle: by the first year in its name and its tyre size
 /// (docs/physics.md, "Vehicles in Drive").
 pub fn tyre_mu(v: &crate::spec::VehicleSpec) -> f64 {
-    let year = v.name.as_bytes().windows(4).filter_map(|w| std::str::from_utf8(w).ok()?.parse::<u32>().ok()).find(|y| (1880..2100).contains(y));
+    let year = v
+        .name
+        .as_bytes()
+        .windows(4)
+        .filter_map(|w| std::str::from_utf8(w).ok()?.parse::<u32>().ok())
+        .find(|y| (1880..2100).contains(y));
     // bias-ply sizes are written as section-rim in inches with a dash ("8.00-15", "5.20-13")
-    let bias = v.tyre.as_deref().map_or(false, |t| t.as_bytes().windows(4).any(|w| w[0].is_ascii_digit() && w[1] == b'-' && w[2].is_ascii_digit() && w[3].is_ascii_digit()));
+    let bias = v.tyre.as_deref().is_some_and(|t| {
+        t.as_bytes().windows(4).any(|w| {
+            w[0].is_ascii_digit() && w[1] == b'-' && w[2].is_ascii_digit() && w[3].is_ascii_digit()
+        })
+    });
     match year {
         _ if bias => MU_EARLY,
         Some(y) if y < 1975 => MU_EARLY,
-        Some(y) if y >= 2000 && v.tyre.as_deref().map_or(false, |t| t.contains("ZR")) => MU_MODERN_ZR,
+        Some(y) if y >= 2000 && v.tyre.as_deref().is_some_and(|t| t.contains("ZR")) => MU_MODERN_ZR,
         _ => MU_RADIAL,
     }
 }
@@ -547,10 +579,39 @@ impl Drive {
             let gears = vec![3.2, 2.05, 1.45, 1.1, 0.88, 0.72];
             let gear = gear.min(gears.len() - 1);
             let v = omega * 0.32 / (gears[gear] * final_drive);
-            return Drive { mass, wheel_r: 0.32, final_drive, gears, shift_rpm: 0.96 * s.redline, shift_time: 0.18, gear, v, shifting: 0.0, cda: 0.68, auto: false, down_rpm: 0.0, brake: 0.0, locked: true, clutch_nm_per_l: 130.0, clutch_gain: 1.5, clutch_launch: 0.0, eta: 1.0, grip: f64::INFINITY, t_avg: 0.0, grip_hl: 0.0, mu: 0.0, tc: 1.0 };
+            return Drive {
+                mass,
+                wheel_r: 0.32,
+                final_drive,
+                gears,
+                shift_rpm: 0.96 * s.redline,
+                shift_time: 0.18,
+                gear,
+                v,
+                shifting: 0.0,
+                cda: 0.68,
+                auto: false,
+                down_rpm: 0.0,
+                brake: 0.0,
+                locked: true,
+                clutch_nm_per_l: 130.0,
+                clutch_gain: 1.5,
+                clutch_launch: 0.0,
+                eta: 1.0,
+                grip: f64::INFINITY,
+                t_avg: 0.0,
+                grip_hl: 0.0,
+                mu: 0.0,
+                tc: 1.0,
+            };
         };
         let kind = veh.kind.as_str();
-        let mass = veh.curb_kg + if kind == "race car" { RACE_DRIVER_KG } else { OCCUPANT_KG };
+        let mass = veh.curb_kg
+            + if kind == "race car" {
+                RACE_DRIVER_KG
+            } else {
+                OCCUPANT_KG
+            };
         let n = veh.gear_count.max(1);
         let gears = if veh.gears.len() == n {
             veh.gears.clone()
@@ -559,15 +620,28 @@ impl Drive {
             let (first, top): (f64, f64) = match kind {
                 "motorcycle" => (2.6, if n <= 4 { 1.0 } else { 0.9 }),
                 "race car" => (2.6, 0.85),
-                _ => (3.6, if n <= 4 { 1.0 } else if n == 5 { 0.8 } else { 0.7 }),
+                _ => (
+                    3.6,
+                    if n <= 4 {
+                        1.0
+                    } else if n == 5 {
+                        0.8
+                    } else {
+                        0.7
+                    },
+                ),
             };
             if n == 1 {
                 vec![(first * top).sqrt()]
             } else {
-                (0..n).map(|i| first * (top / first).powf(i as f64 / (n - 1) as f64)).collect()
+                (0..n)
+                    .map(|i| first * (top / first).powf(i as f64 / (n - 1) as f64))
+                    .collect()
             }
         };
-        let wheel_r = veh.wheel_radius_m.unwrap_or(if kind == "motorcycle" { 0.31 } else { 0.32 });
+        let wheel_r = veh
+            .wheel_radius_m
+            .unwrap_or(if kind == "motorcycle" { 0.31 } else { 0.32 });
         let cda = veh.cda_m2.unwrap_or(match kind {
             "motorcycle" => 0.55,
             "race car" => 0.9,
@@ -631,7 +705,11 @@ impl Drive {
             clutch_nm_per_l: 130.0 * t_ref / (105.0 * litres),
             clutch_gain: t_ref / (LAUNCH_SLIP * w_red),
             clutch_launch: launch_rpm(s) * PI / 30.0,
-            eta: if kind == "motorcycle" { DRIVELINE_BIKE } else { DRIVELINE_CAR },
+            eta: if kind == "motorcycle" {
+                DRIVELINE_BIKE
+            } else {
+                DRIVELINE_CAR
+            },
             grip: mu_eff * mass * 9.81 * share,
             t_avg: 0.0,
             grip_hl,
@@ -688,6 +766,9 @@ pub struct System {
     pub dt: f64,
     pub mode: Mode,
     pub throttle_cmd: f64,
+    /// `throttle_cmd` after the shift cut and traction control, smoothed over [`CMD_SMOOTH_S`] so a step
+    /// in the pedal (or the end of a shift cut) doesn't hit the cylinders as a step
+    pub cmd_smooth: f64,
     pub throttle_eff: f64,
     pub torque: f64,
     pub limiter: bool,
@@ -770,7 +851,11 @@ pub struct Quality {
 impl Quality {
     pub fn dx(&self, kind: &str) -> f64 {
         if self.matched_cfl <= 0.0 {
-            return if kind == "runner" || kind == "snorkel" { self.dx_in } else { self.dx_ex };
+            return if kind == "runner" || kind == "snorkel" {
+                self.dx_in
+            } else {
+                self.dx_ex
+            };
         }
         let v = match kind {
             // highest wave speeds measured across the presets at full load (m/s)
@@ -791,7 +876,16 @@ impl System {
         let mut vols: Vec<Volume> = Vec::new();
         let mut orifs: Vec<Orifice> = Vec::new();
         let mut sources: Vec<Source> = Vec::new();
-        let src = |kind, stem, pan, dist| Source { kind, stem, pan, dist, jet: false, q_prev: 0.0, ic1: 0.0, ic2: 0.0 };
+        let src = |kind, stem, pan, dist| Source {
+            kind,
+            stem,
+            pan,
+            dist,
+            jet: false,
+            q_prev: 0.0,
+            ic1: 0.0,
+            ic2: 0.0,
+        };
         let sec = |len: f64, d0: f64, d1: f64, fric: f64| Sec { len, d0, d1, fric };
         let fi = 0.02;
         let fe = 0.03;
@@ -807,11 +901,21 @@ impl System {
         let wave_runners = q.wave_runners && !spec.itb;
         let runner_port_vol = PI / 4.0 * spec.runner_d * spec.runner_d * PORT_LEN;
         let runner_lens: Vec<f64> = (0..nu).map(|i| spec.runner_len_of(i)).collect();
-        let runner_end = move |vols: &mut Vec<Volume>, in_port: &mut Vec<Option<usize>>, i: usize| -> (f64, End) {
+        let runner_end = move |vols: &mut Vec<Volume>,
+                               in_port: &mut Vec<Option<usize>>,
+                               i: usize|
+              -> (f64, End) {
             if wave_runners {
-                vols.push(Volume::new(&format!("port{}", i + 1), runner_port_vol, T_ATM));
+                vols.push(Volume::new(
+                    &format!("port{}", i + 1),
+                    runner_port_vol,
+                    T_ATM,
+                ));
                 in_port[i] = Some(vols.len() - 1);
-                ((runner_lens[i] - PORT_LEN).max(0.02), End::Volume(vols.len() - 1))
+                (
+                    (runner_lens[i] - PORT_LEN).max(0.02),
+                    End::Volume(vols.len() - 1),
+                )
             } else {
                 (runner_lens[i], End::Closed)
             }
@@ -820,8 +924,19 @@ impl System {
         let mut machines: Vec<Blower> = Vec::new();
         // turbo intake side, one entry per turbo, kept until the exhaust exists: (compressor inlet,
         // outlet, throttle inlet, blow-off target, intercooler from/to)
-        let mut turbo_in: Vec<(usize, usize, usize, Option<(usize, usize, u8)>, Option<(usize, usize)>)> = Vec::new();
-        if let Some((b, t)) = spec.boost.as_ref().filter(|b| b.kind == "turbo" && !spec.itb).and_then(|b| b.turbo.as_ref().map(|t| (b, t))) {
+        let mut turbo_in: Vec<(
+            usize,
+            usize,
+            usize,
+            Option<(usize, usize, u8)>,
+            Option<(usize, usize)>,
+        )> = Vec::new();
+        if let Some((b, t)) = spec
+            .boost
+            .as_ref()
+            .filter(|b| b.kind == "turbo" && !spec.itb)
+            .and_then(|b| b.turbo.as_ref().map(|t| (b, t)))
+        {
             // Turbocharged: snorkel -> airbox =compressor=> compressor outlet -> charge pipe
             //   [-> intercooler inlet -cooler-> intercooler -> charge pipe] -> throttle inlet -throttle-> plenum
             // with the blow-off valve on the throttle inlet (vented through a short pipe, or back to the airbox).
@@ -829,14 +944,38 @@ impl System {
             // intercooler and blow-off valve; their charge pipes meet in the one throttle inlet.
             // (The second turbo's parts carry the tag "_t2"; a single turbo's are built exactly as before.)
             let nt = t.count.max(1);
-            let tag = |k: usize| if k == 0 { String::new() } else { format!("_t{}", k + 1) };
+            let tag = |k: usize| {
+                if k == 0 {
+                    String::new()
+                } else {
+                    format!("_t{}", k + 1)
+                }
+            };
             let mut sides = Vec::new(); // (airbox, compressor outlet, last volume before the second charge pipe, intercooler)
             for k in 0..nt {
                 let tg = tag(k);
                 let airbox = vols.len();
                 vols.push(Volume::new(&format!("airbox{tg}"), spec.airbox_vol, T_ATM));
-                pipes.push(Pipe::new(&format!("snorkel{tg}"), "snorkel", &[sec(spec.snorkel_len, spec.snorkel_d, spec.snorkel_d, fi)], q.dx("snorkel"), End::Ambient, End::Volume(airbox), T_ATM, T_ATM));
-                sources.push(src(SrcKind::PipeLeft(pipes.len() - 1), 1, if nt == 1 { 0.5 } else { 0.3 + 0.4 * k as f64 / (nt - 1) as f64 }, 1.0));
+                pipes.push(Pipe::new(
+                    &format!("snorkel{tg}"),
+                    "snorkel",
+                    &[sec(spec.snorkel_len, spec.snorkel_d, spec.snorkel_d, fi)],
+                    q.dx("snorkel"),
+                    End::Ambient,
+                    End::Volume(airbox),
+                    T_ATM,
+                    T_ATM,
+                ));
+                sources.push(src(
+                    SrcKind::PipeLeft(pipes.len() - 1),
+                    1,
+                    if nt == 1 {
+                        0.5
+                    } else {
+                        0.3 + 0.4 * k as f64 / (nt - 1) as f64
+                    },
+                    1.0,
+                ));
                 let cd = vols.len();
                 vols.push(Volume::new(&format!("comp_out{tg}"), b.outlet_vol, T_ATM));
                 let mut up = cd;
@@ -845,7 +984,16 @@ impl System {
                 if let Some(c) = &b.intercooler {
                     let ii = vols.len();
                     vols.push(Volume::new(&format!("ic_in{tg}"), 0.4 * c.vol, T_ATM));
-                    pipes.push(Pipe::new(&format!("charge1{tg}"), "charge", &[sec(cp0[0], cp0[1], cp0[1], fi)], q.dx("runner"), End::Volume(up), End::Volume(ii), T_ATM, 330.0));
+                    pipes.push(Pipe::new(
+                        &format!("charge1{tg}"),
+                        "charge",
+                        &[sec(cp0[0], cp0[1], cp0[1], fi)],
+                        q.dx("runner"),
+                        End::Volume(up),
+                        End::Volume(ii),
+                        T_ATM,
+                        330.0,
+                    ));
                     let io = vols.len();
                     vols.push(Volume::new(&format!("intercooler{tg}"), 0.6 * c.vol, T_ATM));
                     ic = Some((ii, io));
@@ -853,37 +1001,90 @@ impl System {
                 }
                 sides.push((airbox, cd, up, ic));
             }
-            let cp1 = *t.charge_pipes.get(if b.intercooler.is_some() { 1 } else { 0 }).unwrap_or(&t.charge_pipes[0]);
+            let cp1 = *t
+                .charge_pipes
+                .get(if b.intercooler.is_some() { 1 } else { 0 })
+                .unwrap_or(&t.charge_pipes[0]);
             let ti = vols.len();
             vols.push(Volume::new("throttle_in", 1.5e-4, T_ATM));
             for (k, s) in sides.iter().enumerate() {
-                let name = if b.intercooler.is_some() { "charge2" } else { "charge1" };
-                pipes.push(Pipe::new(&format!("{name}{}", tag(k)), "charge", &[sec(cp1[0], cp1[1], cp1[1], fi)], q.dx("runner"), End::Volume(s.2), End::Volume(ti), T_ATM, 310.0));
+                let name = if b.intercooler.is_some() {
+                    "charge2"
+                } else {
+                    "charge1"
+                };
+                pipes.push(Pipe::new(
+                    &format!("{name}{}", tag(k)),
+                    "charge",
+                    &[sec(cp1[0], cp1[1], cp1[1], fi)],
+                    q.dx("runner"),
+                    End::Volume(s.2),
+                    End::Volume(ti),
+                    T_ATM,
+                    310.0,
+                ));
             }
             let pl = vols.len();
             vols.push(Volume::new("plenum", spec.plenum_vol, T_ATM));
             plenum = Some(pl);
-            orifs.push(Orifice { a: VRef::Vol(ti), b: VRef::Vol(pl), area: PI / 4.0 * spec.throttle_d * spec.throttle_d, throttle: true, mdot: 0.0 });
+            orifs.push(Orifice {
+                a: VRef::Vol(ti),
+                b: VRef::Vol(pl),
+                area: PI / 4.0 * spec.throttle_d * spec.throttle_d,
+                throttle: true,
+                mdot: 0.0,
+            });
             // The vent pipe is always built, so the valve's routing can change while running
             // (`set_blowoff`); with recirculation or no valve it carries no flow.
             for (k, s) in sides.iter().enumerate() {
                 let tg = tag(k);
                 let bv = vols.len();
                 vols.push(Volume::new(&format!("bov{tg}"), 2.0e-5, T_ATM));
-                pipes.push(Pipe::new(&format!("bov_vent{tg}"), "bov", &[sec(0.06, t.bov_d, t.bov_d, fi)], q.dx("snorkel"), End::Volume(bv), End::Ambient, T_ATM, T_ATM));
-                let mut sr = src(SrcKind::PipeRight(pipes.len() - 1), 1, if nt == 1 { 0.5 } else { 0.3 + 0.4 * k as f64 / (nt - 1) as f64 }, 1.0);
+                pipes.push(Pipe::new(
+                    &format!("bov_vent{tg}"),
+                    "bov",
+                    &[sec(0.06, t.bov_d, t.bov_d, fi)],
+                    q.dx("snorkel"),
+                    End::Volume(bv),
+                    End::Ambient,
+                    T_ATM,
+                    T_ATM,
+                ));
+                let mut sr = src(
+                    SrcKind::PipeRight(pipes.len() - 1),
+                    1,
+                    if nt == 1 {
+                        0.5
+                    } else {
+                        0.3 + 0.4 * k as f64 / (nt - 1) as f64
+                    },
+                    1.0,
+                );
                 sr.jet = true;
                 sources.push(sr);
-                let bov_to = Some((bv, s.0, match t.bov.as_str() {
-                    "vent" => 2u8,
-                    "recirc" => 1,
-                    _ => 0,
-                }));
+                let bov_to = Some((
+                    bv,
+                    s.0,
+                    match t.bov.as_str() {
+                        "vent" => 2u8,
+                        "recirc" => 1,
+                        _ => 0,
+                    },
+                ));
                 turbo_in.push((s.0, s.1, ti, bov_to, s.3));
             }
             for i in 0..nu {
                 let (rl, rend) = runner_end(&mut vols, &mut in_port, i);
-                let mut p = Pipe::new(&format!("runner{}", i + 1), "runner", &[sec(rl, spec.runner_d, spec.runner_d, fi)], q.dx("runner"), End::Volume(pl), rend, T_ATM, 310.0);
+                let mut p = Pipe::new(
+                    &format!("runner{}", i + 1),
+                    "runner",
+                    &[sec(rl, spec.runner_d, spec.runner_d, fi)],
+                    q.dx("runner"),
+                    End::Volume(pl),
+                    rend,
+                    T_ATM,
+                    310.0,
+                );
                 p.cyl = i as i32;
                 in_pipe[i] = pipes.len();
                 pipes.push(p);
@@ -897,7 +1098,16 @@ impl System {
             // The bypass valve returns gas from the blower outlet to its inlet while the manifold is under vacuum.
             let airbox = vols.len();
             vols.push(Volume::new("airbox", spec.airbox_vol, T_ATM));
-            pipes.push(Pipe::new("snorkel", "snorkel", &[sec(spec.snorkel_len, spec.snorkel_d, spec.snorkel_d, fi)], q.dx("snorkel"), End::Ambient, End::Volume(airbox), T_ATM, T_ATM));
+            pipes.push(Pipe::new(
+                "snorkel",
+                "snorkel",
+                &[sec(spec.snorkel_len, spec.snorkel_d, spec.snorkel_d, fi)],
+                q.dx("snorkel"),
+                End::Ambient,
+                End::Volume(airbox),
+                T_ATM,
+                T_ATM,
+            ));
             sources.push(src(SrcKind::PipeLeft(pipes.len() - 1), 1, 0.5, 1.0));
             let a_thr = PI / 4.0 * spec.throttle_d * spec.throttle_d;
             let ic_spec = b.intercooler.as_ref();
@@ -905,7 +1115,13 @@ impl System {
             let (u, d, pl, ic) = if b.throttle == "before" {
                 let u = vols.len();
                 vols.push(Volume::new("blower_in", b.inlet_vol, T_ATM));
-                orifs.push(Orifice { a: VRef::Vol(airbox), b: VRef::Vol(u), area: a_thr, throttle: true, mdot: 0.0 });
+                orifs.push(Orifice {
+                    a: VRef::Vol(airbox),
+                    b: VRef::Vol(u),
+                    area: a_thr,
+                    throttle: true,
+                    mdot: 0.0,
+                });
                 if ic_spec.is_some() {
                     // the cooler's own volume is counted with the plenum it opens into
                     let d = vols.len();
@@ -930,13 +1146,32 @@ impl System {
                 }
                 if b.charge_len > 0.0 && b.charge_d > 0.0 {
                     let tv = vols.len();
-                    vols.push(Volume::new("throttle_in", PI / 4.0 * b.charge_d * b.charge_d * PORT_LEN, T_ATM));
-                    pipes.push(Pipe::new("charge", "charge", &[sec(b.charge_len, b.charge_d, b.charge_d, fi)], q.dx("runner"), End::Volume(up), End::Volume(tv), T_ATM, 320.0));
+                    vols.push(Volume::new(
+                        "throttle_in",
+                        PI / 4.0 * b.charge_d * b.charge_d * PORT_LEN,
+                        T_ATM,
+                    ));
+                    pipes.push(Pipe::new(
+                        "charge",
+                        "charge",
+                        &[sec(b.charge_len, b.charge_d, b.charge_d, fi)],
+                        q.dx("runner"),
+                        End::Volume(up),
+                        End::Volume(tv),
+                        T_ATM,
+                        320.0,
+                    ));
                     up = tv;
                 }
                 let pl = vols.len();
                 vols.push(Volume::new("plenum", spec.plenum_vol, T_ATM));
-                orifs.push(Orifice { a: VRef::Vol(up), b: VRef::Vol(pl), area: a_thr, throttle: true, mdot: 0.0 });
+                orifs.push(Orifice {
+                    a: VRef::Vol(up),
+                    b: VRef::Vol(pl),
+                    area: a_thr,
+                    throttle: true,
+                    mdot: 0.0,
+                });
                 (airbox, d, pl, ic)
             };
             plenum = Some(pl);
@@ -959,15 +1194,40 @@ impl System {
                 },
             );
             if let Some(bp) = &b.bypass {
-                bl.bypass = Some(Bypass { area: PI / 4.0 * bp.d * bp.d, p_open: P_ATM + 1e3 * bp.open_kpa, p_shut: P_ATM + 1e3 * bp.shut_kpa, tau: bp.tau, sense: pl, x: 1.0, mdot: 0.0 });
+                bl.bypass = Some(Bypass {
+                    area: PI / 4.0 * bp.d * bp.d,
+                    p_open: P_ATM + 1e3 * bp.open_kpa,
+                    p_shut: P_ATM + 1e3 * bp.shut_kpa,
+                    tau: bp.tau,
+                    sense: pl,
+                    x: 1.0,
+                    mdot: 0.0,
+                });
             }
             if let (Some((from, to)), Some(c)) = (ic, ic_spec) {
-                bl.ic = Some(Intercooler { from, to, area: PI / 4.0 * c.d * c.d, eff: c.effectiveness, t_cool: c.t_cool, mdot: 0.0, q_out: 0.0 });
+                bl.ic = Some(Intercooler {
+                    from,
+                    to,
+                    area: PI / 4.0 * c.d * c.d,
+                    eff: c.effectiveness,
+                    t_cool: c.t_cool,
+                    mdot: 0.0,
+                    q_out: 0.0,
+                });
             }
             machines.push(bl);
             for i in 0..nu {
                 let (rl, rend) = runner_end(&mut vols, &mut in_port, i);
-                let mut p = Pipe::new(&format!("runner{}", i + 1), "runner", &[sec(rl, spec.runner_d, spec.runner_d, fi)], q.dx("runner"), End::Volume(pl), rend, T_ATM, 310.0);
+                let mut p = Pipe::new(
+                    &format!("runner{}", i + 1),
+                    "runner",
+                    &[sec(rl, spec.runner_d, spec.runner_d, fi)],
+                    q.dx("runner"),
+                    End::Volume(pl),
+                    rend,
+                    T_ATM,
+                    310.0,
+                );
                 p.cyl = i as i32;
                 in_pipe[i] = pipes.len();
                 pipes.push(p);
@@ -976,11 +1236,30 @@ impl System {
             let a_run = PI / 4.0 * spec.runner_d * spec.runner_d;
             for i in 0..nu {
                 let vi = vols.len();
-                vols.push(Volume::new(&format!("tb{}", i + 1), 0.25 * spec.disp_cyl(), T_ATM));
-                orifs.push(Orifice { a: VRef::Ambient, b: VRef::Vol(vi), area: a_run, throttle: true, mdot: 0.0 });
+                vols.push(Volume::new(
+                    &format!("tb{}", i + 1),
+                    0.25 * spec.disp_cyl(),
+                    T_ATM,
+                ));
+                orifs.push(Orifice {
+                    a: VRef::Ambient,
+                    b: VRef::Vol(vi),
+                    area: a_run,
+                    throttle: true,
+                    mdot: 0.0,
+                });
                 sources.push(src(SrcKind::Orifice(orifs.len() - 1), 1, 0.5, 1.0));
                 let (rl, rend) = runner_end(&mut vols, &mut in_port, i);
-                let mut p = Pipe::new(&format!("runner{}", i + 1), "runner", &[sec(rl, spec.runner_d * 1.15, spec.runner_d, fi)], q.dx("runner"), End::Volume(vi), rend, T_ATM, 310.0);
+                let mut p = Pipe::new(
+                    &format!("runner{}", i + 1),
+                    "runner",
+                    &[sec(rl, spec.runner_d * 1.15, spec.runner_d, fi)],
+                    q.dx("runner"),
+                    End::Volume(vi),
+                    rend,
+                    T_ATM,
+                    310.0,
+                );
                 p.cyl = i as i32;
                 in_pipe[i] = pipes.len();
                 pipes.push(p);
@@ -991,12 +1270,36 @@ impl System {
             let pl = vols.len();
             vols.push(Volume::new("plenum", spec.plenum_vol, T_ATM));
             plenum = Some(pl);
-            pipes.push(Pipe::new("snorkel", "snorkel", &[sec(spec.snorkel_len, spec.snorkel_d, spec.snorkel_d, fi)], q.dx("snorkel"), End::Ambient, End::Volume(airbox), T_ATM, T_ATM));
+            pipes.push(Pipe::new(
+                "snorkel",
+                "snorkel",
+                &[sec(spec.snorkel_len, spec.snorkel_d, spec.snorkel_d, fi)],
+                q.dx("snorkel"),
+                End::Ambient,
+                End::Volume(airbox),
+                T_ATM,
+                T_ATM,
+            ));
             sources.push(src(SrcKind::PipeLeft(pipes.len() - 1), 1, 0.5, 1.0));
-            orifs.push(Orifice { a: VRef::Vol(airbox), b: VRef::Vol(pl), area: PI / 4.0 * spec.throttle_d * spec.throttle_d, throttle: true, mdot: 0.0 });
+            orifs.push(Orifice {
+                a: VRef::Vol(airbox),
+                b: VRef::Vol(pl),
+                area: PI / 4.0 * spec.throttle_d * spec.throttle_d,
+                throttle: true,
+                mdot: 0.0,
+            });
             for i in 0..nu {
                 let (rl, rend) = runner_end(&mut vols, &mut in_port, i);
-                let mut p = Pipe::new(&format!("runner{}", i + 1), "runner", &[sec(rl, spec.runner_d, spec.runner_d, fi)], q.dx("runner"), End::Volume(pl), rend, T_ATM, 310.0);
+                let mut p = Pipe::new(
+                    &format!("runner{}", i + 1),
+                    "runner",
+                    &[sec(rl, spec.runner_d, spec.runner_d, fi)],
+                    q.dx("runner"),
+                    End::Volume(pl),
+                    rend,
+                    T_ATM,
+                    310.0,
+                );
                 p.cyl = i as i32;
                 in_pipe[i] = pipes.len();
                 pipes.push(p);
@@ -1010,13 +1313,30 @@ impl System {
         if chambered {
             // each cylinder has its own tuned pipe, open to the air at its end
             for i in 0..nu {
-                let secs: Vec<Sec> = spec.chamber.iter().map(|c| sec(c[0], c[1], c[2], fe)).collect();
-                let mut p = Pipe::new(&format!("primary{}", i + 1), "primary", &secs, q.dx("primary"), End::Closed, End::Ambient, 700.0, 680.0);
+                let secs: Vec<Sec> = spec
+                    .chamber
+                    .iter()
+                    .map(|c| sec(c[0], c[1], c[2], fe))
+                    .collect();
+                let mut p = Pipe::new(
+                    &format!("primary{}", i + 1),
+                    "primary",
+                    &secs,
+                    q.dx("primary"),
+                    End::Closed,
+                    End::Ambient,
+                    700.0,
+                    680.0,
+                );
                 p.cyl = i as i32;
                 p.group = i as i32;
                 ex_pipe[i] = pipes.len();
                 pipes.push(p);
-                let pan = if nu == 1 { 0.5 } else { 0.15 + 0.7 * i as f64 / (nu - 1) as f64 };
+                let pan = if nu == 1 {
+                    0.5
+                } else {
+                    0.15 + 0.7 * i as f64 / (nu - 1) as f64
+                };
                 sources.push(src(SrcKind::PipeRight(pipes.len() - 1), 0, pan, 1.0));
             }
             vols.push(Volume::new("collector1", 1.0e-3, 600.0)); // unused; keeps the statistics code simple
@@ -1024,10 +1344,23 @@ impl System {
         }
         for (g, grp) in spec.groups.iter().enumerate().filter(|_| !chambered) {
             let cv = vols.len();
-            vols.push(Volume::new(&format!("collector{}", g + 1), spec.collector_vol * (grp.len() as f64).max(1.0) / 2.0, 800.0));
+            vols.push(Volume::new(
+                &format!("collector{}", g + 1),
+                spec.collector_vol * (grp.len() as f64).max(1.0) / 2.0,
+                800.0,
+            ));
             collectors.push(cv);
             for &i in grp {
-                let mut p = Pipe::new(&format!("primary{}", i + 1), "primary", &[sec(spec.primary_len[i], spec.primary_d, spec.primary_d, fe)], q.dx("primary"), End::Closed, End::Volume(cv), 800.0, 800.0);
+                let mut p = Pipe::new(
+                    &format!("primary{}", i + 1),
+                    "primary",
+                    &[sec(spec.primary_len[i], spec.primary_d, spec.primary_d, fe)],
+                    q.dx("primary"),
+                    End::Closed,
+                    End::Volume(cv),
+                    800.0,
+                    800.0,
+                );
                 p.cyl = i as i32;
                 p.group = g as i32;
                 ex_pipe[i] = pipes.len();
@@ -1037,9 +1370,18 @@ impl System {
         let outlet_secs = |first_len: f64, first_d: f64| {
             let mut s = vec![sec(first_len, first_d, first_d, fe)];
             if spec.muffler_len > 0.0 {
-                s.push(sec(spec.muffler_len, spec.muffler_d, spec.muffler_d, spec.muffler_fric));
+                s.push(sec(
+                    spec.muffler_len,
+                    spec.muffler_d,
+                    spec.muffler_d,
+                    spec.muffler_fric,
+                ));
             }
-            let flare = if spec.tail_flare_d > spec.tail_d { spec.tail_flare_d } else { spec.tail_d };
+            let flare = if spec.tail_flare_d > spec.tail_d {
+                spec.tail_flare_d
+            } else {
+                spec.tail_d
+            };
             s.push(sec(spec.tail_len, spec.tail_d, flare, fe));
             s
         };
@@ -1055,7 +1397,11 @@ impl System {
             let nt = turbo_in.len();
             let gs = ng / nt;
             for (k, &(tu, td, ti, bov_to, ic)) in turbo_in.iter().enumerate() {
-                let tg = if k == 0 { String::new() } else { format!("_t{}", k + 1) };
+                let tg = if k == 0 {
+                    String::new()
+                } else {
+                    format!("_t{}", k + 1)
+                };
                 let grs: Vec<usize> = (k * gs..(k + 1) * gs).collect();
                 let mut xs = Vec::new();
                 if t.scroll == "twin" || gs == 1 {
@@ -1068,31 +1414,129 @@ impl System {
                     }
                 } else {
                     let mv = vols.len();
-                    vols.push(Volume::new(&format!("turbine_in{tg}"), spec.collector_vol + t.volute_vol, 800.0));
+                    vols.push(Volume::new(
+                        &format!("turbine_in{tg}"),
+                        spec.collector_vol + t.volute_vol,
+                        800.0,
+                    ));
                     for &g in &grs {
-                        let mut p = Pipe::new(&format!("secondary{}", g + 1), "secondary", &[sec(spec.secondary_len, spec.secondary_d, spec.secondary_d, fe)], q.dx("secondary"), End::Volume(collectors[g]), End::Volume(mv), 800.0, 750.0);
+                        let mut p = Pipe::new(
+                            &format!("secondary{}", g + 1),
+                            "secondary",
+                            &[sec(
+                                spec.secondary_len,
+                                spec.secondary_d,
+                                spec.secondary_d,
+                                fe,
+                            )],
+                            q.dx("secondary"),
+                            End::Volume(collectors[g]),
+                            End::Volume(mv),
+                            800.0,
+                            750.0,
+                        );
                         p.group = g as i32;
                         pipes.push(p);
                     }
                     xs.push(mv);
                 }
                 let y = vols.len();
-                vols.push(Volume::new(&format!("turbine_out{tg}"), t.turbine_out_vol, 700.0));
-                let mut p = Pipe::new(&format!("outlet{}", k + 1), "outlet", &outlet_secs(spec.mid_len, spec.mid_d), q.dx("outlet"), End::Volume(y), End::Ambient, 600.0, 560.0);
+                vols.push(Volume::new(
+                    &format!("turbine_out{tg}"),
+                    t.turbine_out_vol,
+                    700.0,
+                ));
+                let mut p = Pipe::new(
+                    &format!("outlet{}", k + 1),
+                    "outlet",
+                    &outlet_secs(spec.mid_len, spec.mid_d),
+                    q.dx("outlet"),
+                    End::Volume(y),
+                    End::Ambient,
+                    600.0,
+                    560.0,
+                );
                 p.group = k as i32;
                 pipes.push(p);
-                sources.push(src(SrcKind::PipeRight(pipes.len() - 1), 0, if nt == 1 { 0.5 } else { 0.15 + 0.7 * k as f64 / (nt - 1) as f64 }, 1.0));
-                let scrolls: Vec<Scroll> = xs.iter().map(|&x| Scroll { x, area: t.turbine_area / xs.len() as f64, mdot: 0.0 }).collect();
+                sources.push(src(
+                    SrcKind::PipeRight(pipes.len() - 1),
+                    0,
+                    if nt == 1 {
+                        0.5
+                    } else {
+                        0.15 + 0.7 * k as f64 / (nt - 1) as f64
+                    },
+                    1.0,
+                ));
+                let scrolls: Vec<Scroll> = xs
+                    .iter()
+                    .map(|&x| Scroll {
+                        x,
+                        area: t.turbine_area / xs.len() as f64,
+                        mdot: 0.0,
+                    })
+                    .collect();
                 // each turbo's whistle noise has its own random stream (the first keeps the engine's)
-                let mut tb = Turbo::new(tu, td, scrolls, y, t, seed ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                let mut tb = Turbo::new(
+                    tu,
+                    td,
+                    scrolls,
+                    y,
+                    t,
+                    seed ^ (k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+                );
                 tb.f_max = (0.45 * q.rate).min(20_000.0);
-                let ctrl = if t.boost_control { spec.boost.as_ref().map(|b| BoostCtrl { target: 1e5 * b.boost_bar, kp: 0.15, ki: 0.6, integ: 0.0, duty: 0.0, max_duty: t.bc_max_duty, ff: (1.0 - t.wg_crack_bar / b.boost_bar).clamp(0.0, t.bc_max_duty) }) } else { None };
-                tb.wg = Some(Wastegate { area: PI / 4.0 * t.wg_d * t.wg_d, p_crack: 1e5 * t.wg_crack_bar, p_span: 1e5 * t.wg_span_bar, tau: t.wg_tau, sense: td, x: 0.0, mdot: 0.0, ctrl, plenum: plenum.unwrap() });
+                let ctrl = if t.boost_control {
+                    spec.boost.as_ref().map(|b| BoostCtrl {
+                        target: 1e5 * b.boost_bar,
+                        kp: 0.15,
+                        ki: 0.6,
+                        integ: 0.0,
+                        duty: 0.0,
+                        max_duty: t.bc_max_duty,
+                        ff: (1.0 - t.wg_crack_bar / b.boost_bar).clamp(0.0, t.bc_max_duty),
+                    })
+                } else {
+                    None
+                };
+                tb.wg = Some(Wastegate {
+                    area: PI / 4.0 * t.wg_d * t.wg_d,
+                    p_crack: 1e5 * t.wg_crack_bar,
+                    p_span: 1e5 * t.wg_span_bar,
+                    tau: t.wg_tau,
+                    sense: td,
+                    x: 0.0,
+                    mdot: 0.0,
+                    ctrl,
+                    plenum: plenum.unwrap(),
+                });
                 if let Some((vent, recirc, mode)) = bov_to {
-                    tb.bov = Some(Bov { from: ti, vent, recirc, mode, area: PI / 4.0 * t.bov_d * t.bov_d, dp_open: 1e3 * t.bov_open_kpa, dp_full: 1e3 * t.bov_full_kpa, tau: t.bov_tau, plenum: plenum.unwrap(), x: 0.0, mdot: 0.0 });
+                    tb.bov = Some(Bov {
+                        from: ti,
+                        vent,
+                        recirc,
+                        mode,
+                        area: PI / 4.0 * t.bov_d * t.bov_d,
+                        dp_open: 1e3 * t.bov_open_kpa,
+                        dp_full: 1e3 * t.bov_full_kpa,
+                        tau: t.bov_tau,
+                        plenum: plenum.unwrap(),
+                        x: 0.0,
+                        mdot: 0.0,
+                    });
                 }
-                if let (Some((from, to)), Some(c)) = (ic, spec.boost.as_ref().and_then(|b| b.intercooler.as_ref())) {
-                    tb.ic = Some(Intercooler { from, to, area: PI / 4.0 * c.d * c.d, eff: c.effectiveness, t_cool: c.t_cool, mdot: 0.0, q_out: 0.0 });
+                if let (Some((from, to)), Some(c)) =
+                    (ic, spec.boost.as_ref().and_then(|b| b.intercooler.as_ref()))
+                {
+                    tb.ic = Some(Intercooler {
+                        from,
+                        to,
+                        area: PI / 4.0 * c.d * c.d,
+                        eff: c.effectiveness,
+                        t_cool: c.t_cool,
+                        mdot: 0.0,
+                        q_out: 0.0,
+                    });
                 }
                 turbos.push(tb);
             }
@@ -1100,26 +1544,66 @@ impl System {
             // no shared exhaust
         } else if spec.merge == "none" {
             for g in 0..ng {
-                let mut p = Pipe::new(&format!("outlet{}", g + 1), "outlet", &outlet_secs(spec.secondary_len, spec.secondary_d), q.dx("outlet"), End::Volume(collectors[g]), End::Ambient, 600.0, 560.0);
+                let mut p = Pipe::new(
+                    &format!("outlet{}", g + 1),
+                    "outlet",
+                    &outlet_secs(spec.secondary_len, spec.secondary_d),
+                    q.dx("outlet"),
+                    End::Volume(collectors[g]),
+                    End::Ambient,
+                    600.0,
+                    560.0,
+                );
                 p.group = g as i32;
                 pipes.push(p);
-                let pan = if ng == 1 { 0.5 } else { 0.15 + 0.7 * g as f64 / (ng - 1) as f64 };
+                let pan = if ng == 1 {
+                    0.5
+                } else {
+                    0.15 + 0.7 * g as f64 / (ng - 1) as f64
+                };
                 sources.push(src(SrcKind::PipeRight(pipes.len() - 1), 0, pan, 1.0));
             }
         } else {
             let mv = vols.len();
             vols.push(Volume::new("merge", spec.collector_vol * 2.0, 700.0));
             for g in 0..ng {
-                let mut p = Pipe::new(&format!("secondary{}", g + 1), "secondary", &[sec(spec.secondary_len, spec.secondary_d, spec.secondary_d, fe)], q.dx("secondary"), End::Volume(collectors[g]), End::Volume(mv), 700.0, 680.0);
+                let mut p = Pipe::new(
+                    &format!("secondary{}", g + 1),
+                    "secondary",
+                    &[sec(
+                        spec.secondary_len,
+                        spec.secondary_d,
+                        spec.secondary_d,
+                        fe,
+                    )],
+                    q.dx("secondary"),
+                    End::Volume(collectors[g]),
+                    End::Volume(mv),
+                    700.0,
+                    680.0,
+                );
                 p.group = g as i32;
                 pipes.push(p);
             }
             let nout = if spec.merge == "x" { 2 } else { 1 };
             for o in 0..nout {
-                let mut p = Pipe::new(&format!("outlet{}", o + 1), "outlet", &outlet_secs(spec.mid_len, spec.mid_d), q.dx("outlet"), End::Volume(mv), End::Ambient, 600.0, 560.0);
+                let mut p = Pipe::new(
+                    &format!("outlet{}", o + 1),
+                    "outlet",
+                    &outlet_secs(spec.mid_len, spec.mid_d),
+                    q.dx("outlet"),
+                    End::Volume(mv),
+                    End::Ambient,
+                    600.0,
+                    560.0,
+                );
                 p.group = o as i32;
                 pipes.push(p);
-                let pan = if nout == 1 { 0.5 } else { 0.15 + 0.7 * o as f64 };
+                let pan = if nout == 1 {
+                    0.5
+                } else {
+                    0.15 + 0.7 * o as f64
+                };
                 sources.push(src(SrcKind::PipeRight(pipes.len() - 1), 0, pan, 1.0));
             }
         }
@@ -1136,7 +1620,14 @@ impl System {
         // valve events for the low (or only) cam and the high cam, as cycle angles
         let ev_of = |high: bool| -> [f64; 6] {
             let e = spec.events(high);
-            [2.0 * PI - e.ivo * rad, 3.0 * PI + e.ivc * rad, PI - e.evo * rad, 2.0 * PI + e.evc * rad, e.in_lift, e.ex_lift]
+            [
+                2.0 * PI - e.ivo * rad,
+                3.0 * PI + e.ivc * rad,
+                PI - e.evo * rad,
+                2.0 * PI + e.evc * rad,
+                e.in_lift,
+                e.ex_lift,
+            ]
         };
         let ev_sets = [ev_of(false), ev_of(true)];
         let mut cyls = Vec::new();
@@ -1158,10 +1649,26 @@ impl System {
                 in_pipe: in_pipe[i / cpu],
                 in_port: in_port[i / cpu],
                 ex_pipe: ex_pipe[i / cpu],
-                ivo: if wankel { spec.port_in[0] * rad } else { ev_sets[0][0] },
-                ivc: if wankel { spec.port_in[1] * rad } else { ev_sets[0][1] },
-                evo: if wankel { spec.port_ex[0] * rad } else { ev_sets[0][2] },
-                evc: if wankel { spec.port_ex[1] * rad } else { ev_sets[0][3] },
+                ivo: if wankel {
+                    spec.port_in[0] * rad
+                } else {
+                    ev_sets[0][0]
+                },
+                ivc: if wankel {
+                    spec.port_in[1] * rad
+                } else {
+                    ev_sets[0][1]
+                },
+                evo: if wankel {
+                    spec.port_ex[0] * rad
+                } else {
+                    ev_sets[0][2]
+                },
+                evc: if wankel {
+                    spec.port_ex[1] * rad
+                } else {
+                    ev_sets[0][3]
+                },
                 in_lift_max: ev_sets[0][4],
                 ex_lift_max: ev_sets[0][5],
                 in_n: spec.in_valves as f64,
@@ -1197,7 +1704,11 @@ impl System {
                 cc_m: 0.0,
                 cc_e: 0.0,
                 cc_v: 0.0,
-                cc_v_tdc: if two { v_d * spec.crankcase_cr / (spec.crankcase_cr - 1.0) } else { 0.0 },
+                cc_v_tdc: if two {
+                    v_d * spec.crankcase_cr / (spec.crankcase_cr - 1.0)
+                } else {
+                    0.0
+                },
                 cc_burned: 0.0,
                 spilled: 0.0,
                 tpo: spec.tr_port_open * rad,
@@ -1213,7 +1724,11 @@ impl System {
                 air_left: 0.0,
                 fired: false,
                 late: false,
-                af_group: if chambered { None } else { Some(pipes[ex_pipe[i / cpu]].group as usize) },
+                af_group: if chambered {
+                    None
+                } else {
+                    Some(pipes[ex_pipe[i / cpu]].group as usize)
+                },
                 film: 0.0,
                 pooled: false,
                 clen_pow: 0.0,
@@ -1248,11 +1763,23 @@ impl System {
             p.rad_l.fast = q.rad_fast;
             p.rad_r.fast = q.rad_fast;
             let kinds = "snorkel,secondary,outlet";
-            if (q.wave && (p.kind == "charge" || kinds.split(',').any(|k| k == p.kind))) || (q.wave_runners && !spec.itb && p.kind == "runner") {
+            if (q.wave && (p.kind == "charge" || kinds.split(',').any(|k| k == p.kind)))
+                || (q.wave_runners && !spec.itb && p.kind == "runner")
+            {
                 p.make_wave();
             }
         }
-        let mut af = if chambered { Vec::new() } else { vec![AfGroup { t_wall: 800.0, ..Default::default() }; collectors.len()] };
+        let mut af = if chambered {
+            Vec::new()
+        } else {
+            vec![
+                AfGroup {
+                    t_wall: 800.0,
+                    ..Default::default()
+                };
+                collectors.len()
+            ]
+        };
         for cy in &cyls {
             if let Some(g) = cy.af_group {
                 af[g].hold += RHO_ATM * v_d;
@@ -1288,6 +1815,7 @@ impl System {
             dt: 1.0 / q.rate,
             mode: Mode::Free,
             throttle_cmd: 0.0,
+            cmd_smooth: 0.0,
             throttle_eff: 0.0,
             torque: 0.0,
             limiter: false,
@@ -1329,7 +1857,15 @@ impl System {
     /// collector volume; the pipes carry the pressure rise away as a wave.
     fn afterfire(&mut self, dt: f64) {
         // (nothing to do in the usual case: no unburned charge, no flame, no glow)
-        if self.af.iter().all(|a| a.fuel == 0.0 && a.air == 0.0 && !a.releasing && a.glow == 0.0 && a.flame <= 0.0 && a.pool_fuel == 0.0 && a.pool_air == 0.0) {
+        if self.af.iter().all(|a| {
+            a.fuel == 0.0
+                && a.air == 0.0
+                && !a.releasing
+                && a.glow == 0.0
+                && a.flame <= 0.0
+                && a.pool_fuel == 0.0
+                && a.pool_air == 0.0
+        }) {
             for g in 0..self.af.len() {
                 let t = self.vols[self.collectors[g]].t();
                 let a = &mut self.af[g];
@@ -1337,7 +1873,11 @@ impl System {
             }
             return;
         }
-        let res_deg = if self.spec.is_two_stroke() { 0.5 * AF_RESIDENCE_DEG } else { AF_RESIDENCE_DEG };
+        let res_deg = if self.spec.is_two_stroke() {
+            0.5 * AF_RESIDENCE_DEG
+        } else {
+            AF_RESIDENCE_DEG
+        };
         let tau = res_deg * PI / 180.0 / self.omega.max(1.0);
         let keep = (-dt / tau).exp();
         let keep_in = (-dt / (tau * AF_ARRIVAL_DEG / AF_RESIDENCE_DEG)).exp();
@@ -1350,7 +1890,14 @@ impl System {
             let cv = self.collectors[g];
             let a = &mut self.af[g];
             a.t_wall += (self.vols[cv].t() - a.t_wall) * (dt / AF_WALL_T);
-            if a.fuel == 0.0 && a.air == 0.0 && !a.releasing && a.glow == 0.0 && a.flame <= 0.0 && a.pool_fuel == 0.0 && a.pool_air == 0.0 {
+            if a.fuel == 0.0
+                && a.air == 0.0
+                && !a.releasing
+                && a.glow == 0.0
+                && a.flame <= 0.0
+                && a.pool_fuel == 0.0
+                && a.pool_air == 0.0
+            {
                 continue;
             }
             a.fuel *= keep;
@@ -1372,7 +1919,11 @@ impl System {
             if a.releasing {
                 a.t_ev += dt;
                 let x = a.t_ev / AF_RELEASE;
-                let xb = if x >= 1.15 { 1.0 } else { 1.0 - (-5.0 * x * x * x).exp() };
+                let xb = if x >= 1.15 {
+                    1.0
+                } else {
+                    1.0 - (-5.0 * x * x * x).exp()
+                };
                 let dq = a.q_ev * (xb - a.xb_prev);
                 a.xb_prev = xb;
                 self.vols[cv].de += dq;
@@ -1381,9 +1932,13 @@ impl System {
                     a.releasing = false;
                 }
             } else if a.fuel > fuel_min && a.air > 0.0 && a.flushed >= self.vols[cv].m {
-                let flammable = |f: f64, x: f64| x > 0.0 && (AF_PHI_MIN * x..=AF_PHI_MAX * x).contains(&f);
+                let flammable =
+                    |f: f64, x: f64| x > 0.0 && (AF_PHI_MIN * x..=AF_PHI_MAX * x).contains(&f);
                 let lit = a.flame > 0.0 || a.t_wall > AF_T_IGNITE;
-                if (flammable(a.fuel, a.air) || flammable(a.in_fuel, a.in_air)) && lit && self.af_rng.uniform() < p_ign {
+                if (flammable(a.fuel, a.air) || flammable(a.in_fuel, a.in_air))
+                    && lit
+                    && self.af_rng.uniform() < p_ign
+                {
                     // the flame takes the slug at the collector, not all 1.5 cycles of pipe: at most
                     // one cylinder's charge burns at once
                     let used = AF_EFF * a.fuel.min(a.air).min(self.af_charge);
@@ -1412,13 +1967,21 @@ impl System {
                 a.pool_fuel *= linger;
                 a.pool_air *= linger;
                 let b = a.pool_fuel.min(a.pool_air);
-                if !a.releasing && b >= LIFT_GATHER * a.hold && a.pool_fuel >= LIFT_PHI_MIN * a.pool_air && a.flushed >= self.vols[cv].m && a.flame > 0.0 && self.af_rng.uniform() < p_ign {
+                if !a.releasing
+                    && b >= LIFT_GATHER * a.hold
+                    && a.pool_fuel >= LIFT_PHI_MIN * a.pool_air
+                    && a.flushed >= self.vols[cv].m
+                    && a.flame > 0.0
+                    && self.af_rng.uniform() < p_ign
+                {
                     a.pool_fuel -= b;
                     a.pool_air -= b;
                     a.air = (a.air - b).max(0.0);
                     a.in_air = (a.in_air - b).max(0.0);
                     a.flushed = 0.0;
-                    a.q_ev = self.spec.heat_q * AF_EFF * b.min(LIFT_CAP * a.hold.min(4.0 * self.af_charge));
+                    a.q_ev = self.spec.heat_q
+                        * AF_EFF
+                        * b.min(LIFT_CAP * a.hold.min(4.0 * self.af_charge));
                     a.t_ev = 0.0;
                     a.xb_prev = 0.0;
                     a.releasing = true;
@@ -1461,18 +2024,27 @@ impl System {
             for p in pipes.iter_mut() {
                 let bl = match p.left {
                     End::Closed => Bc::Closed,
-                    End::Volume(i) => Bc::Res { p0: vols[i].p(), rho0: vols[i].rho() },
+                    End::Volume(i) => Bc::Res {
+                        p0: vols[i].p(),
+                        rho0: vols[i].rho(),
+                    },
                     End::Ambient => Bc::Open,
                 };
                 let br = match p.right {
                     End::Closed => Bc::Closed,
-                    End::Volume(i) => Bc::Res { p0: vols[i].p(), rho0: vols[i].rho() },
+                    End::Volume(i) => Bc::Res {
+                        p0: vols[i].p(),
+                        rho0: vols[i].rho(),
+                    },
                     End::Ambient => Bc::Open,
                 };
                 // a pipe whose waves outrun its grid this step takes smaller steps by itself
-                let nsub_p = ((p.cfl_last * 1.05 * dt / p.dt_last.max(1e-12) / 0.92).ceil() as usize).clamp(1, 6);
+                let nsub_p = ((p.cfl_last * 1.05 * dt / p.dt_last.max(1e-12) / 0.92).ceil()
+                    as usize)
+                    .clamp(1, 6);
                 let dtp = dt / nsub_p as f64;
-                let (mut ml, mut el, mut ql, mut mr, mut er, mut qr) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                let (mut ml, mut el, mut ql, mut mr, mut er, mut qr) =
+                    (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
                 let mut smax: f64 = 0.0;
                 for _ in 0..nsub_p {
                     smax = smax.max(p.step(dtp, bl, br));
@@ -1484,8 +2056,16 @@ impl System {
                     qr += p.out_r.q;
                 }
                 let w = 1.0 / nsub_p as f64;
-                p.out_l = EndFlux { mdot: ml * w, edot: el * w, q: ql * w };
-                p.out_r = EndFlux { mdot: mr * w, edot: er * w, q: qr * w };
+                p.out_l = EndFlux {
+                    mdot: ml * w,
+                    edot: el * w,
+                    q: ql * w,
+                };
+                p.out_r = EndFlux {
+                    mdot: mr * w,
+                    edot: er * w,
+                    q: qr * w,
+                };
                 p.cfl_last = smax * dtp / p.dx;
                 p.dt_last = dtp;
                 p.substeps += nsub_p as u64 - 1;
@@ -1510,7 +2090,11 @@ impl System {
             let frac = if thr { self.throttle_eff } else { 1.0 };
             let (pa, ta, va) = self.vref_state(a);
             let (pb, tb, vb) = self.vref_state(b);
-            let (pu, tu, pd, sign) = if pa >= pb { (pa, ta, pb, 1.0) } else { (pb, tb, pa, -1.0) };
+            let (pu, tu, pd, sign) = if pa >= pb {
+                (pa, ta, pb, 1.0)
+            } else {
+                (pb, tb, pa, -1.0)
+            };
             let mut dm = orifice_mdot(0.8 * area * frac, pu, tu, pd) * dt;
             let dm_eq = (pu - pd) / (GAMMA * R_GAS * tu * (1.0 / va + 1.0 / vb));
             dm = dm.min(0.5 * dm_eq);
@@ -1576,22 +2160,40 @@ impl System {
 
             // valves
             let rotor = cy.rotor_r > 0.0;
-            let li = if rotor { port_shape(cm, cy.ivo, cy.ivc) } else { lift_shape(cm, cy.ivo, cy.ivc, fast) };
-            let le = if rotor { port_shape(cm, cy.evo, cy.evc) } else { lift_shape(cm, cy.evo, cy.evc, fast) };
+            let li = if rotor {
+                port_shape(cm, cy.ivo, cy.ivc)
+            } else {
+                lift_shape(cm, cy.ivo, cy.ivc, fast)
+            };
+            let le = if rotor {
+                port_shape(cm, cy.evo, cy.evc)
+            } else {
+                lift_shape(cm, cy.evo, cy.evc, fast)
+            };
             // for a rotor the "lift" telemetry fields carry the open fraction of the port
             cy.lift_in = if rotor { li } else { li * cy.in_lift_max };
             cy.lift_ex = if rotor { le } else { le * cy.ex_lift_max };
             if cy.two {
                 // gas exchange is handled below, through ports
             } else if li > 0.0 {
-                let cda = if rotor { 0.7 * cy.in_area * li } else { cy.in_n * VALVE_CD * (PI * cy.in_d * cy.lift_in).min(0.9 * PI / 4.0 * cy.in_d * cy.in_d) };
+                let cda = if rotor {
+                    0.7 * cy.in_area * li
+                } else {
+                    cy.in_n
+                        * VALVE_CD
+                        * (PI * cy.in_d * cy.lift_in).min(0.9 * PI / 4.0 * cy.in_d * cy.in_d)
+                };
                 let m_before = cy.m;
                 let dm = if let Some(pv) = cy.in_port {
                     // the stream arriving down the runner keeps its momentum into the valve throat:
                     // add its dynamic head to the port's pressure for flow toward the cylinder
                     let pipe = &self.pipes[cy.in_pipe];
                     let u = pipe.out_r.q / pipe.af[pipe.n];
-                    let head = if u > 0.0 { 0.5 * self.vols[pv].rho() * u * u } else { 0.0 };
+                    let head = if u > 0.0 {
+                        0.5 * self.vols[pv].rho() * u * u
+                    } else {
+                        0.0
+                    };
                     valve_exchange_vol(cy, &mut self.vols[pv], cda, dt, head)
                 } else {
                     let pipe = &mut self.pipes[cy.in_pipe];
@@ -1609,10 +2211,23 @@ impl System {
                 }
             }
             if !cy.two && le > 0.0 {
-                let cda = if rotor { 0.7 * cy.ex_area * le } else { cy.ex_n * VALVE_CD * (PI * cy.ex_d * cy.lift_ex).min(0.9 * PI / 4.0 * cy.ex_d * cy.ex_d) };
+                let cda = if rotor {
+                    0.7 * cy.ex_area * le
+                } else {
+                    cy.ex_n
+                        * VALVE_CD
+                        * (PI * cy.ex_d * cy.lift_ex).min(0.9 * PI / 4.0 * cy.ex_d * cy.ex_d)
+                };
                 let pipe = &mut self.pipes[cy.ex_pipe];
                 let m_before = cy.m;
-                let dm = valve_exchange(cy, pipe, 0, cda, dt, (self.valve_noise * vn).clamp(-0.5, 0.5));
+                let dm = valve_exchange(
+                    cy,
+                    pipe,
+                    0,
+                    cda,
+                    dt,
+                    (self.valve_noise * vn).clamp(-0.5, 0.5),
+                );
                 if dm < 0.0 {
                     let f = (cy.m_fresh / m_before).clamp(0.0, 1.0);
                     cy.m_fresh += f * dm;
@@ -1675,7 +2290,12 @@ impl System {
                     1 => {
                         let half = cy.in_btdc.max(1e-3);
                         let d = cm.min(cy.cyc - cm);
-                        if d < half { ((cy.piston_x(half) - cy.piston_x(d)) / cy.piston_x(half)).clamp(0.0, 1.0) } else { 0.0 }
+                        if d < half {
+                            ((cy.piston_x(half) - cy.piston_x(d)) / cy.piston_x(half))
+                                .clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        }
                     }
                     // rotary disc: a timed window around TDC
                     _ => {
@@ -1700,7 +2320,8 @@ impl System {
                     let cda = 0.7 * cy.tr_area * ft;
                     if p_c > p_y {
                         let mut dm = orifice_mdot(cda, p_c, t_c, p_y) * dt;
-                        let dm_eq = (p_c - p_y) / (GAMMA * R_GAS * t_c * (1.0 / cy.cc_v + 1.0 / cy.v));
+                        let dm_eq =
+                            (p_c - p_y) / (GAMMA * R_GAS * t_c * (1.0 / cy.cc_v + 1.0 / cy.v));
                         dm = dm.min(0.5 * dm_eq).min(0.3 * cy.cc_m).max(0.0);
                         let h = CP * t_c;
                         // burned gas that blew down into the crankcase earlier comes back first
@@ -1714,7 +2335,8 @@ impl System {
                         self.stats.delivered += dm - burned;
                     } else {
                         let mut dm = orifice_mdot(cda, p_y, t_y, p_c) * dt;
-                        let dm_eq = (p_y - p_c) / (GAMMA * R_GAS * t_y * (1.0 / cy.cc_v + 1.0 / cy.v));
+                        let dm_eq =
+                            (p_y - p_c) / (GAMMA * R_GAS * t_y * (1.0 / cy.cc_v + 1.0 / cy.v));
                         dm = dm.min(0.5 * dm_eq).min(0.3 * cy.m).max(0.0);
                         let h = CP * t_y;
                         let f = (cy.m_fresh / cy.m).clamp(0.0, 1.0);
@@ -1731,7 +2353,14 @@ impl System {
                 if fe > 0.0 {
                     let pipe = &mut self.pipes[cy.ex_pipe];
                     let m_before = cy.m;
-                    let dm = valve_exchange(cy, pipe, 0, 0.7 * cy.ex_area * fe, dt, (self.valve_noise * vn).clamp(-0.5, 0.5));
+                    let dm = valve_exchange(
+                        cy,
+                        pipe,
+                        0,
+                        0.7 * cy.ex_area * fe,
+                        dt,
+                        (self.valve_noise * vn).clamp(-0.5, 0.5),
+                    );
                     if dm < 0.0 {
                         // Scavenging is neither perfect displacement nor perfect mixing: the fresh
                         // stream enters low and loops up the far wall, so early on mostly burned gas
@@ -1759,13 +2388,21 @@ impl System {
             let v0 = cy.v;
             let (v1, x1) = cy.volume_x(c1);
             let e0 = cy.e;
-            cy.e *= if fast { cbrt_fast(v0 / v1) } else { pow_gm1(v0 / v1) };
+            cy.e *= if fast {
+                cbrt_fast(v0 / v1)
+            } else {
+                pow_gm1(v0 / v1)
+            };
             if cy.two {
                 // the piston's underside works against the crankcase gas, not the atmosphere
                 let cv0 = cy.cc_v;
                 let cv1 = cy.cc_v_tdc - cy.a_p * x1;
                 let ce0 = cy.cc_e;
-                cy.cc_e *= if fast { cbrt_fast(cv0 / cv1) } else { pow_gm1(cv0 / cv1) };
+                cy.cc_e *= if fast {
+                    cbrt_fast(cv0 / cv1)
+                } else {
+                    pow_gm1(cv0 / cv1)
+                };
                 cy.cc_v = cv1;
                 work_total += e0 - cy.e + ce0 - cy.cc_e;
             } else {
@@ -1785,23 +2422,40 @@ impl System {
                 let sigma = 0.035 + 0.5 * (x_res - 0.18).max(0.0);
                 let g1 = self.rng.noise();
                 let g2 = self.rng.noise();
-                let dur_deg = (40.0 + 14.0 * (rpm / 6000.0) + 20.0 * (1.0 - load.min(1.0)) + 60.0 * (x_res - 0.12).max(0.0)) * (1.0 + sigma * g1).clamp(0.6, 1.8);
+                let dur_deg = (40.0
+                    + 14.0 * (rpm / 6000.0)
+                    + 20.0 * (1.0 - load.min(1.0))
+                    + 60.0 * (x_res - 0.12).max(0.0))
+                    * (1.0 + sigma * g1).clamp(0.6, 1.8);
                 // the same burn takes more shaft degrees when the cycle is longer (and a rotor's long, thin chamber burns slower still)
-                let kc = if cy.rotor_r > 0.0 { cy.cyc / FOUR_PI } else { 1.0 };
+                let kc = if cy.rotor_r > 0.0 {
+                    cy.cyc / FOUR_PI
+                } else {
+                    1.0
+                };
                 let dur_deg = dur_deg * kc * cy.burn_scale;
                 // mixture: slower burns away from phi 1.05 (the spark follows, as an ECU's map would)
-                let dur_deg = if self.phi != 1.0 { dur_deg * mixture_burn_dur(self.phi) } else { dur_deg };
+                let dur_deg = if self.phi != 1.0 {
+                    dur_deg * mixture_burn_dur(self.phi)
+                } else {
+                    dur_deg
+                };
                 cy.burn_dur = dur_deg * PI / 180.0;
                 let mut adv = (0.517 * dur_deg - 8.0 * kc).clamp(2.0, 60.0 * kc * cy.burn_scale);
                 if self.knock_k > 0.0 {
                     // knock-limited retard on boost (an ECU's knock map, as a rule; an estimate)
-                    adv = (adv - self.knock_k * (cy.p_ivc / 1e5 - self.knock_onset).max(0.0)).max(1.0);
+                    adv = (adv - self.knock_k * (cy.p_ivc / 1e5 - self.knock_onset).max(0.0))
+                        .max(1.0);
                 }
                 cy.spark = cy.cyc - adv * PI / 180.0;
                 if self.tc_retard > 0.0 {
                     // traction control on a boosted engine: retarded, past TDC if need be
                     let a = adv - self.tc_retard;
-                    cy.spark = if a >= 0.0 { cy.cyc - a * PI / 180.0 } else { -a * PI / 180.0 };
+                    cy.spark = if a >= 0.0 {
+                        cy.cyc - a * PI / 180.0
+                    } else {
+                        -a * PI / 180.0
+                    };
                 }
                 let mut eff = (1.0 - 0.5 * sigma * g2.abs()).clamp(0.0, 1.0);
                 // very dilute charges burn partially or not at all
@@ -1841,9 +2495,14 @@ impl System {
                     // A film-fed cycle: thin, diluted and with the spark pulled back, it seldom
                     // lights; when it does it burns late and badly, like a fueled overrun cycle.
                     // What is not burned goes to the exhaust as fuel and air.
-                    let fire = self.af_rng.uniform() < LIFT_FIRE * (film_phi / LIFT_PHI_FIRE).min(1.0);
+                    let fire =
+                        self.af_rng.uniform() < LIFT_FIRE * (film_phi / LIFT_PHI_FIRE).min(1.0);
                     let burn = eff * OVERRUN_BURN;
-                    let q = if fire { self.spec.heat_q * cy.m_fresh * idle_eff * mixture_heat(film_phi) * burn } else { 0.0 };
+                    let q = if fire {
+                        self.spec.heat_q * cy.m_fresh * idle_eff * mixture_heat(film_phi) * burn
+                    } else {
+                        0.0
+                    };
                     if fire {
                         cy.spark = OVERRUN_SPARK_ATDC * kc * PI / 180.0;
                         cy.burn_dur *= OVERRUN_DUR;
@@ -1864,7 +2523,11 @@ impl System {
                     if fire && fires < 1.0 {
                         fire = self.af_rng.uniform() < fires;
                     }
-                    let mut q = if fire { self.spec.heat_q * cy.m_fresh * eff * idle_eff } else { 0.0 };
+                    let mut q = if fire {
+                        self.spec.heat_q * cy.m_fresh * eff * idle_eff
+                    } else {
+                        0.0
+                    };
                     let burn = if late { OVERRUN_BURN } else { 1.0 };
                     if phi != 1.0 || late {
                         q *= mixture_heat(phi) * burn;
@@ -1904,10 +2567,18 @@ impl System {
             if cy.burning {
                 cy.burn_ang += dth;
                 let x = cy.burn_ang / cy.burn_dur;
-                let xb = if x >= 1.15 { 1.0 } else { 1.0 - (-5.0 * x * x * x).exp() };
+                let xb = if x >= 1.15 {
+                    1.0
+                } else {
+                    1.0 - (-5.0 * x * x * x).exp()
+                };
                 let dq = cy.q_tot * (xb - cy.xb_prev);
                 cy.e += dq;
-                cy.hrr = if cy.q_tot > 0.0 { (xb - cy.xb_prev) / dth * cy.burn_dur } else { 0.0 };
+                cy.hrr = if cy.q_tot > 0.0 {
+                    (xb - cy.xb_prev) / dth * cy.burn_dur
+                } else {
+                    0.0
+                };
                 cy.xb_prev = xb;
                 if x >= 1.15 {
                     cy.burning = false;
@@ -1962,7 +2633,11 @@ impl System {
         }
 
         // --- crank
-        let t_gas = if dth.abs() > 1e-12 { work_total / dth } else { 0.0 };
+        let t_gas = if dth.abs() > 1e-12 {
+            work_total / dth
+        } else {
+            0.0
+        };
         let n1k = rpm / 1000.0;
         let fmep = self.spec.friction_scale * (0.70 + 0.11 * n1k + 0.03 * n1k * n1k) * 1e5;
         let t_fric = fmep * self.spec.disp() / FOUR_PI;
@@ -1970,7 +2645,13 @@ impl System {
             t_gas - t_fric
         } else {
             self.stats.drive_work += w_drive;
-            t_gas - t_fric - if dth.abs() > 1e-12 { w_drive / dth } else { 0.0 }
+            t_gas
+                - t_fric
+                - if dth.abs() > 1e-12 {
+                    w_drive / dth
+                } else {
+                    0.0
+                }
         };
         self.stats.work += work_total;
         self.stats.fric_work += t_fric * dth;
@@ -1982,7 +2663,8 @@ impl System {
             }
             Mode::Drive(d) => {
                 let g = d.gears[d.gear] * d.final_drive;
-                let resist = 0.5 * 1.2 * d.cda * d.v * d.v + d.mass * 9.81 * 0.012 + d.brake * 9.0 * d.mass;
+                let resist =
+                    0.5 * 1.2 * d.cda * d.v * d.v + d.mass * 9.81 * 0.012 + d.brake * 9.0 * d.mass;
                 let idle_w = self.spec.idle * PI / 30.0;
                 if d.shifting > 0.0 {
                     d.shifting -= dt;
@@ -2011,17 +2693,27 @@ impl System {
                         let u_w = self.omega / k;
                         let slip = (u_w - d.v) / u_w.max(d.v).max(0.5);
                         let f = grip * tyre_force(slip);
-                        let t_load = if f >= 0.0 { f / (k * d.eta) } else { f * d.eta / k };
+                        let t_load = if f >= 0.0 {
+                            f / (k * d.eta)
+                        } else {
+                            f * d.eta / k
+                        };
                         self.omega += dt * (t_net - t_load) / self.spec.inertia;
                         d.v = (d.v + dt * (f - resist) / d.mass).max(0.0);
                         // traction control (or the driver's foot): trims the throttle so the tyres
                         // sit at the slip of peak grip; it only ever takes throttle away
-                        d.tc = (d.tc + dt * TC_RATE * (1.0 - slip / TYRE_SLIP_PEAK)).clamp(0.05, 1.0);
+                        d.tc =
+                            (d.tc + dt * TC_RATE * (1.0 - slip / TYRE_SLIP_PEAK)).clamp(0.05, 1.0);
                         let rpm_now = self.omega * 30.0 / PI;
                         if d.auto && rpm_now >= d.shift_rpm && d.gear + 1 < d.gears.len() {
                             d.gear += 1;
                             d.shifting = d.shift_time;
-                        } else if d.auto && d.down_rpm > 0.0 && rpm_now < d.down_rpm && d.gear > 0 && rpm_now * d.gears[d.gear - 1] / d.gears[d.gear] < 0.85 * d.shift_rpm {
+                        } else if d.auto
+                            && d.down_rpm > 0.0
+                            && rpm_now < d.down_rpm
+                            && d.gear > 0
+                            && rpm_now * d.gears[d.gear - 1] / d.gears[d.gear] < 0.85 * d.shift_rpm
+                        {
                             d.gear -= 1;
                             d.shifting = d.shift_time;
                         } else if self.omega < 0.92 * idle_w {
@@ -2032,13 +2724,19 @@ impl System {
                         // engine carries the clutch's torque and the car gets what the tyres pass,
                         // at most their peak force; any more spins them
                         let w_v = d.v * k;
-                        let t_max = self.throttle_cmd * d.clutch_nm_per_l * self.spec.disp() * 1000.0;
-                        let t_c = (d.clutch_gain * (self.omega - w_v.max(d.clutch_launch))).clamp(0.0, t_max);
+                        let t_max =
+                            self.throttle_cmd * d.clutch_nm_per_l * self.spec.disp() * 1000.0;
+                        let t_c = (d.clutch_gain * (self.omega - w_v.max(d.clutch_launch)))
+                            .clamp(0.0, t_max);
                         self.omega += dt * (t_net - t_c) / self.spec.inertia;
                         d.v = (d.v + dt * ((d.eta * t_c * k).min(grip) - resist) / d.mass).max(0.0);
                         // traction control holds what the engine pushes with at the tyres' peak
-                        d.tc = (d.tc + dt * TC_RATE * (1.0 - d.eta * d.t_avg.max(0.0) * k / grip.max(1.0))).clamp(0.05, 1.0);
-                        if (w_v >= 0.98 * self.omega || w_v >= d.clutch_launch) && w_v > 1.02 * idle_w {
+                        d.tc = (d.tc
+                            + dt * TC_RATE * (1.0 - d.eta * d.t_avg.max(0.0) * k / grip.max(1.0)))
+                        .clamp(0.05, 1.0);
+                        if (w_v >= 0.98 * self.omega || w_v >= d.clutch_launch)
+                            && w_v > 1.02 * idle_w
+                        {
                             d.locked = true;
                             self.omega = w_v;
                         }
@@ -2051,7 +2749,12 @@ impl System {
                     if d.auto && rpm_now >= d.shift_rpm && d.gear + 1 < d.gears.len() {
                         d.gear += 1;
                         d.shifting = d.shift_time;
-                    } else if d.auto && d.down_rpm > 0.0 && rpm_now < d.down_rpm && d.gear > 0 && rpm_now * d.gears[d.gear - 1] / d.gears[d.gear] < 0.85 * d.shift_rpm {
+                    } else if d.auto
+                        && d.down_rpm > 0.0
+                        && rpm_now < d.down_rpm
+                        && d.gear > 0
+                        && rpm_now * d.gears[d.gear - 1] / d.gears[d.gear] < 0.85 * d.shift_rpm
+                    {
                         d.gear -= 1;
                         d.shifting = d.shift_time;
                     } else if self.omega < 0.92 * idle_w {
@@ -2062,14 +2765,32 @@ impl System {
                     let w_v = d.v * g / d.wheel_r;
                     let thr = self.throttle_cmd;
                     let t_max = thr * d.clutch_nm_per_l * self.spec.disp() * 1000.0;
-                    let t_c = (d.clutch_gain * (self.omega - w_v.max(d.clutch_launch))).clamp(0.0, t_max);
+                    let t_c =
+                        (d.clutch_gain * (self.omega - w_v.max(d.clutch_launch))).clamp(0.0, t_max);
                     self.omega += dt * (t_net - t_c) / self.spec.inertia;
                     d.v = (d.v + dt * (t_c * g / d.wheel_r - resist) / d.mass).max(0.0);
-                    if (w_v >= 0.98 * self.omega || (d.clutch_launch > 0.0 && w_v >= d.clutch_launch)) && w_v > 1.02 * idle_w {
+                    if (w_v >= 0.98 * self.omega
+                        || (d.clutch_launch > 0.0 && w_v >= d.clutch_launch))
+                        && w_v > 1.02 * idle_w
+                    {
                         d.locked = true;
                         self.omega = w_v;
                     }
                 }
+            }
+        }
+        // Anti-stall. A rider pulls the clutch in before the engine dies, and a starter or the ECU catches
+        // it if not; without this a stalled engine sat at the floor and ignored the throttle for good.
+        // Slowing under braking in gear drags the crank down through the locked clutch, and the traction
+        // control then trims the throttle too.
+        let idle_w = self.spec.idle * PI / 30.0;
+        if let Mode::Drive(d) = &mut self.mode {
+            if self.omega < STALL_CLUTCH_SHARE * idle_w {
+                d.locked = false;
+                d.tc = 1.0;
+            }
+            if self.omega < STALL_CRANK_SHARE * idle_w {
+                self.omega = STALL_CLUTCH_SHARE * idle_w;
             }
         }
         if self.omega < 5.0 {
@@ -2089,11 +2810,27 @@ impl System {
         // controls
         let shifting = matches!(&self.mode, Mode::Drive(d) if d.shifting > 0.0);
         // a vehicle's traction control trims the throttle (always 1 otherwise, which leaves it exact)
-        let tc = if let Mode::Drive(d) = &self.mode { d.tc } else { 1.0 };
+        let tc = if let Mode::Drive(d) = &self.mode {
+            d.tc
+        } else {
+            1.0
+        };
         // on a boosted engine the trim is spark retard (TC_RETARD_MAX), and the throttle stays as asked
         let boosted = self.spec.boost.is_some();
-        self.tc_retard = if boosted && tc < 1.0 { (1.0 - tc) * TC_RETARD_MAX } else { 0.0 };
-        let cmd = if shifting { 0.0 } else if boosted { self.throttle_cmd } else { self.throttle_cmd * tc };
+        self.tc_retard = if boosted && tc < 1.0 {
+            (1.0 - tc) * TC_RETARD_MAX
+        } else {
+            0.0
+        };
+        let cmd_target = if shifting {
+            0.0
+        } else if boosted {
+            self.throttle_cmd
+        } else {
+            self.throttle_cmd * tc
+        };
+        self.cmd_smooth += (cmd_target - self.cmd_smooth) * (dt / CMD_SMOOTH_S).min(1.0);
+        let cmd = self.cmd_smooth;
         // Idle: a slow air loop sets the mean, and a fast combustion-phasing reserve
         // (the stand-in for an ECU's spark control) holds the speed between firings.
         // anticipate falling revs so the catch starts before idle is reached
@@ -2105,14 +2842,20 @@ impl System {
         self.rpm_rate += (raw_rate - self.rpm_rate) * (dt / tau);
         let rpm_pred = rpm + 0.15 * self.rpm_rate.min(0.0);
         let err = (self.spec.idle - rpm_pred) / self.spec.idle;
-        self.idle_mode = cmd < 0.02 && rpm < self.spec.idle * 1.8 && !matches!(self.mode, Mode::Dyno);
+        self.idle_mode =
+            cmd < 0.02 && rpm < self.spec.idle * 1.8 && !matches!(self.mode, Mode::Dyno);
         if !matches!(self.mode, Mode::Dyno) {
             // An engine can hang above the idle band and below the overrun fuel cut, firing on
             // the dashpot air with the air loop frozen (a low-idle engine started with more idle
             // air than it needs sat at twice its idle speed for good). If it stays there off
             // throttle without slowing, and the wheels are not driving it, let the loop work.
             let driven = matches!(&self.mode, Mode::Drive(d) if d.locked);
-            if cmd < 0.02 && !self.idle_mode && !self.fuel_cut && !driven && self.rpm_rate > -0.25 * self.spec.idle {
+            if cmd < 0.02
+                && !self.idle_mode
+                && !self.fuel_cut
+                && !driven
+                && self.rpm_rate > -0.25 * self.spec.idle
+            {
                 self.idle_hang += dt;
             } else {
                 self.idle_hang = 0.0;
@@ -2126,7 +2869,10 @@ impl System {
             // on the overrun the idle air stays open (a dashpot), so the first firings after
             // fuel comes back have a normal charge to burn
             // (air scales with speed above idle so the charge per cycle stays at the idle level)
-            let trim = (self.idle_integ * (rpm / self.spec.idle).clamp(1.0, 8.0) * (1.0 + 6.0 * err.clamp(-0.12, 1.0))).clamp(2.0e-5, 0.10);
+            let trim = (self.idle_integ
+                * (rpm / self.spec.idle).clamp(1.0, 8.0)
+                * (1.0 + 6.0 * err.clamp(-0.12, 1.0)))
+            .clamp(2.0e-5, 0.10);
             self.throttle_eff = self.throttle_shape(cmd).max(trim);
             self.idle_spark = (0.78 + 2.5 * err).clamp(0.4, 1.0);
         } else {
@@ -2281,9 +3027,20 @@ const PORT_LEN: f64 = 0.035;
 /// `cell` is the pipe's end cell (0 or n-1). Returns the mass that entered the cylinder
 /// this step (negative = left it).
 #[inline]
-fn valve_exchange(cy: &mut Cylinder, pipe: &mut Pipe, cell: usize, cda: f64, dt: f64, noise: f64) -> f64 {
+fn valve_exchange(
+    cy: &mut Cylinder,
+    pipe: &mut Pipe,
+    cell: usize,
+    cda: f64,
+    dt: f64,
+    noise: f64,
+) -> f64 {
     let m = ((PORT_LEN / pipe.dx).ceil() as usize).clamp(1, pipe.n / 2);
-    let (j0, j1) = if cell == 0 { (0, m) } else { (pipe.n - m, pipe.n) };
+    let (j0, j1) = if cell == 0 {
+        (0, m)
+    } else {
+        (pipe.n - m, pipe.n)
+    };
     let mut vsum = 0.0;
     for j in j0..j1 {
         vsum += pipe.vol[j];
