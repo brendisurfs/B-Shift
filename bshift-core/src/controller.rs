@@ -6,10 +6,11 @@
 
 use std::time::Duration;
 
+use crossbeam::channel::Sender;
 use hidapi::HidDevice;
+use tracing::trace;
 
 use crate::controller;
-use watch::WatchSender;
 
 #[derive(Debug, Clone, Copy)]
 pub enum ShiftDirection {
@@ -145,11 +146,11 @@ pub struct EventLoopConfig {
     // send channel to send bumper updates to whoever is listening
     // just putting u8 for now so that I have something to read, will put a useful value later
     // after I have thought through the design more.
-    pub shifter_tx: WatchSender<u8>,
+    pub shifter_tx: Sender<u8>,
     // Same with throttle and brake, I will replace this with a more appropriate value when  I go back to
     // revise the system.
-    pub brake_tx: WatchSender<u8>,
-    pub throttle_tx: WatchSender<u8>,
+    pub brake_tx: Sender<u8>,
+    pub throttle_tx: Sender<u8>,
 }
 
 // NOTE: controller will later be generic so that any type of controller that has 4 trigger buttons
@@ -169,7 +170,6 @@ pub fn run_controller_event_loop(cfg: EventLoopConfig) -> anyhow::Result<()> {
     let mut buf = [0u8; 10];
 
     // NON-TERMINATING
-
     loop {
         let len = device.read_timeout(&mut buf, MAX_READ_TIMEOUT)?;
 
@@ -179,18 +179,23 @@ pub fn run_controller_event_loop(cfg: EventLoopConfig) -> anyhow::Result<()> {
 
         // brake
         controller.on_trigger_change(DualSenseTriggers::LeftTrigger, &buf[..len], |val| {
-            brake_tx.send(val);
+            if brake_tx.try_send(val).is_ok() {
+                trace!("Brake change sent");
+            };
         });
 
         // throttle
         controller.on_trigger_change(DualSenseTriggers::RightTrigger, &buf[..len], |val| {
-            throttle_tx.send(val);
+            if throttle_tx.send(val).is_ok() {
+                trace!("Throttle change sent");
+            };
         });
 
+        // paddle shifters
         controller.on_bumper_change(&buf[..len], |old, new| {
-            bumper_tx.send(new.0);
+            if bumper_tx.try_send(new.0).is_ok() {
+                trace!("Bumper event sent");
+            };
         });
     }
-
-    todo!("Implement controller event loop")
 }
