@@ -25,10 +25,6 @@ pub const DEFAULT_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
-    /// no preset has this id (see [`Engine::presets`])
-    UnknownPreset(String),
-    /// an embedded definition failed to parse (a bug in the crate's data, not in the caller's input)
-    BadDefinition { preset: String, reason: String },
     /// `start_rpm` was not a finite number
     BadStartRpm,
 }
@@ -36,10 +32,6 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::UnknownPreset(id) => write!(f, "unknown engine preset '{id}'"),
-            Error::BadDefinition { preset, reason } => {
-                write!(f, "engine definition '{preset}' is invalid: {reason}")
-            }
             Error::BadStartRpm => write!(f, "start_rpm must be finite"),
         }
     }
@@ -69,7 +61,7 @@ impl QualityPreset {
 /// Which engine (and the vehicle it pushes), how finely to simulate it, and the noise seed.
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
-    /// preset id, one of [`Engine::presets`]
+    /// which engine and vehicle, one of [`VehiclePreset::ALL`]
     pub preset: VehiclePreset,
     pub quality: QualityPreset,
     pub seed: u64,
@@ -97,29 +89,6 @@ impl EngineConfig {
             ..Default::default()
         }
     }
-}
-
-/// The vehicle that comes with a preset.
-#[derive(Debug, Clone, PartialEq)]
-pub struct VehicleInfo {
-    pub name: String,
-    /// "car", "motorcycle" or "race car"
-    pub kind: String,
-    /// mass the engine pushes, with driver or rider, kg
-    pub mass_kg: f64,
-    pub gear_count: usize,
-}
-
-/// One entry of the preset library.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PresetInfo {
-    pub id: &'static str,
-    pub label: String,
-    pub cylinders: usize,
-    pub idle_rpm: f64,
-    pub redline_rpm: f64,
-    /// `None` for the presets whose definition has no vehicle: they get a generic car scaled to the engine
-    pub vehicle: Option<VehicleInfo>,
 }
 
 /// How a turbo's blow-off valve behaves on lift-off.
