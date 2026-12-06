@@ -8,11 +8,11 @@ use std::{
 use bshift_core::controller::{
     DualSenseController, EventLoopConfig,
     ShiftAction::{self},
-    connect_device, run_controller_event_loop,
+    connect_controller_device, run_controller_event_loop,
 };
 
 use crossbeam::channel::bounded;
-use enginesynth_sim::{self, Controls, Engine, EngineConfig, QualityPreset};
+use enginesynth_sim::{self, Controls, Engine, EngineConfig, QualityPreset, VehiclePreset};
 use ringbuf::traits::{Observer, Producer, Split};
 use tracing::{Level, debug, info};
 
@@ -30,7 +30,7 @@ fn main() -> anyhow::Result<()> {
     info!("Starting engine");
 
     let config = EngineConfig {
-        preset: "lamborghini_52_v10".into(),
+        preset: VehiclePreset::LamborghiniL539V12,
         quality: QualityPreset::Light,
         ..Default::default()
     };
@@ -97,7 +97,7 @@ fn main() -> anyhow::Result<()> {
         }
     });
 
-    let device = connect_device()?;
+    let device = connect_controller_device()?;
     let controller = DualSenseController::default();
 
     let config = EventLoopConfig {
