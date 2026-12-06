@@ -973,16 +973,19 @@ impl System {
                 let tg = tag(k);
                 let airbox = vols.len();
                 vols.push(Volume::new(&format!("airbox{tg}"), spec.airbox_vol, T_ATM));
-                pipes.push(Pipe::new(
-                    &format!("snorkel{tg}"),
-                    "snorkel",
-                    &[sec(spec.snorkel_len, spec.snorkel_d, spec.snorkel_d, fi)],
-                    q.dx("snorkel"),
-                    End::Ambient,
-                    End::Volume(airbox),
-                    T_ATM,
-                    T_ATM,
-                ));
+
+                let pipe_config = PipeConfig {
+                    name: &format!("snorkel{tg}"),
+                    kind: "snorkel",
+                    secs: &[sec(spec.snorkel_len, spec.snorkel_d, spec.snorkel_d, fi)],
+                    dx_target: q.dx("snorkel"),
+                    left: End::Ambient,
+                    right: End::Volume(airbox),
+                    t_init: T_ATM,
+                    t_wall: T_ATM,
+                };
+
+                pipes.push(Pipe::new(pipe_config));
                 sources.push(src(
                     SrcKind::PipeLeft(pipes.len() - 1),
                     1,
@@ -1001,16 +1004,29 @@ impl System {
                 if let Some(c) = &b.intercooler {
                     let ii = vols.len();
                     vols.push(Volume::new(&format!("ic_in{tg}"), 0.4 * c.vol, T_ATM));
-                    pipes.push(Pipe::new(
-                        &format!("charge1{tg}"),
-                        "charge",
-                        &[sec(cp0[0], cp0[1], cp0[1], fi)],
-                        q.dx("runner"),
-                        End::Volume(up),
-                        End::Volume(ii),
-                        T_ATM,
-                        330.0,
-                    ));
+
+                    // pub(crate) struct PipeConfig<'a> {
+                    //     pub(crate) name: &'a str,
+                    //     pub(crate) kind: &'a str,
+                    //     pub(crate) secs: &'a [Sec],
+                    //     pub(crate) dx_target: f64,
+                    //     pub(crate) left: End,
+                    //     pub(crate) right: End,
+                    //     pub(crate) t_init: f64,
+                    //     pub(crate) t_wall: f64,
+                    // }
+                    // impl<'a> Pipe {
+                    let cfg = PipeConfig {
+                        name: &format!("charge1{tg}"),
+                        kind: "charge",
+                        secs: &[sec(cp0[0], cp0[1], cp0[1], fi)],
+                        dx_target: q.dx("runner"),
+                        left: End::Volume(up),
+                        right: End::Volume(ii),
+                        t_init: T_ATM,
+                        t_wall: 330.0,
+                    };
+                    pipes.push(Pipe::new(cfg));
                     let io = vols.len();
                     vols.push(Volume::new(&format!("intercooler{tg}"), 0.6 * c.vol, T_ATM));
                     ic = Some((ii, io));
