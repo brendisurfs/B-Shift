@@ -4,7 +4,7 @@
 //! playstations controller at the time of writing (2026-12-04), however, it is my goal to make it
 //! generic as possible when I have access to more controllers.
 
-use crossbeam::channel::Sender;
+use crossbeam::channel::{Sender, TrySendError};
 use hidapi::HidDevice;
 use tracing::{debug, trace};
 
@@ -184,15 +184,15 @@ pub fn run_controller_event_loop(cfg: EventLoopConfig) -> anyhow::Result<()> {
 
         // brake
         controller.on_trigger_change(DualSenseTriggers::LeftTrigger, &buf[..len], |val| {
-            if brake_tx.try_send(val).is_ok() {
-                trace!("Brake change sent");
+            if let Err(TrySendError::Disconnected(_)) = brake_tx.try_send(val) {
+                tracing::error!("Brake queue has disconnected, unable to send event");
             };
         });
 
         // throttle
         controller.on_trigger_change(DualSenseTriggers::RightTrigger, &buf[..len], |val| {
-            if throttle_tx.send(val).is_ok() {
-                trace!("Throttle change sent");
+            if let Err(TrySendError::Disconnected(_)) = throttle_tx.try_send(val) {
+                tracing::error!("Throttle queue has disconnected");
             };
         });
 
@@ -217,9 +217,9 @@ pub fn run_controller_event_loop(cfg: EventLoopConfig) -> anyhow::Result<()> {
     }
 }
 
-// wireless/bluetooth mapping
-//
-//
+// wireless/bluetooth mapping checks 12/06/2026
+// Since the bit fields change for a wireless or Bluetooth connected controller,
+// this needs to be updated to check whether the connection is via Bluetooth or via USB
 #[cfg(test)]
 mod tests {
     use crate::controller::dualsense::{BumperState, MAX_READ_TIMEOUT, PID, VID};
