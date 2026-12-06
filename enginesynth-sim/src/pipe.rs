@@ -15,7 +15,10 @@ pub enum Bc {
     Closed,
     /// Open to free air through the pipe's own radiation load.
     Open,
-    Res { p0: f64, rho0: f64 },
+    Res {
+        p0: f64,
+        rho0: f64,
+    },
 }
 
 #[derive(Clone, Copy, Default)]
@@ -54,7 +57,15 @@ impl Rad {
     pub fn new(area: f64) -> Self {
         let r = 128.0 * RHO_ATM * C_ATM / (9.0 * std::f64::consts::PI.powi(2) * area);
         let l = 8.0 * RHO_ATM / (3.0 * std::f64::consts::PI * (std::f64::consts::PI * area).sqrt());
-        Rad { r, l, u_l: 0.0, p: 0.0, fast: false, slope: 2.0, p_prev: 0.0 }
+        Rad {
+            r,
+            l,
+            u_l: 0.0,
+            p: 0.0,
+            fast: false,
+            slope: 2.0,
+            p_prev: 0.0,
+        }
     }
     /// Face state of an open end radiating into free air. The radiation pressure
     /// p = R (Q - U_L) and the face flow Q(p) are solved together. Q falls as p rises, so the
@@ -70,11 +81,19 @@ impl Rad {
         };
         const TOL: f64 = 1e-7;
         // (`fast`: extrapolate the last two answers for the first guess)
-        let mut x0 = if self.fast { 2.0 * self.p - self.p_prev } else { self.p };
+        let mut x0 = if self.fast {
+            2.0 * self.p - self.p_prev
+        } else {
+            self.p
+        };
         let (mut g0, mut face) = g(x0);
         if g0.abs() > TOL {
             // dg/dp is at least 1
-            let mut x1 = if self.fast { x0 - g0 / self.slope } else { x0 - 0.5 * g0 };
+            let mut x1 = if self.fast {
+                x0 - g0 / self.slope
+            } else {
+                x0 - 0.5 * g0
+            };
             let mut done = false;
             for _ in 0..6 {
                 let (g1, f1) = g(x1);
@@ -120,7 +139,11 @@ impl Rad {
                 }
                 lo = lo.max(-0.8 * P_ATM);
                 for _ in 0..60 {
-                    x0 = if glo * ghi < 0.0 { (lo * ghi - hi * glo) / (ghi - glo) } else { 0.5 * (lo + hi) };
+                    x0 = if glo * ghi < 0.0 {
+                        (lo * ghi - hi * glo) / (ghi - glo)
+                    } else {
+                        0.5 * (lo + hi)
+                    };
                     let (gm, f) = g(x0);
                     face = f;
                     if gm.abs() <= TOL || (hi - lo) < 1e-9 {
@@ -204,8 +227,29 @@ pub struct Pipe {
     four_d: Vec<f64>,
 }
 
-impl Pipe {
-    pub fn new(name: &str, kind: &str, secs: &[Sec], dx_target: f64, left: End, right: End, t_init: f64, t_wall: f64) -> Self {
+pub(crate) struct PipeConfig<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) kind: &'a str,
+    pub(crate) secs: &'a [Sec],
+    pub(crate) dx_target: f64,
+    pub(crate) left: End,
+    pub(crate) right: End,
+    pub(crate) t_init: f64,
+    pub(crate) t_wall: f64,
+}
+impl<'a> Pipe {
+    pub fn new(config: PipeConfig) -> Self {
+        let PipeConfig {
+            name,
+            kind,
+            secs,
+            dx_target,
+            left,
+            right,
+            t_init,
+            t_wall,
+        } = config;
+
         let len: f64 = secs.iter().map(|s| s.len).sum();
         let n = ((len / dx_target).round() as usize).max(4);
         let dx = len / n as f64;
@@ -231,7 +275,10 @@ impl Pipe {
                 fric[i] = s.fric;
             }
         }
-        let area: Vec<f64> = dia.iter().map(|d| std::f64::consts::FRAC_PI_4 * d * d).collect();
+        let area: Vec<f64> = dia
+            .iter()
+            .map(|d| std::f64::consts::FRAC_PI_4 * d * d)
+            .collect();
         let mut af = vec![0.0; n + 1];
         af[0] = area[0];
         af[n] = area[n - 1];
@@ -315,7 +362,11 @@ impl Pipe {
     pub fn prim(&self, i: usize) -> Prim {
         let rho = self.rho[i];
         let u = self.mom[i] / rho;
-        Prim { rho, u, p: GM1 * (self.ene[i] - 0.5 * rho * u * u) }
+        Prim {
+            rho,
+            u,
+            p: GM1 * (self.ene[i] - 0.5 * rho * u * u),
+        }
     }
 
     /// Advance one step. Returns the largest wave speed seen (for the CFL check).
@@ -334,7 +385,12 @@ impl Pipe {
         // 1. primitives
         {
             let (rho, mom, ene) = (&self.rho[..n], &self.mom[..n], &self.ene[..n]);
-            let (pr, pu, pp, ir) = (&mut self.pr[..n], &mut self.pu[..n], &mut self.pp[..n], &mut self.ir[..n]);
+            let (pr, pu, pp, ir) = (
+                &mut self.pr[..n],
+                &mut self.pu[..n],
+                &mut self.pp[..n],
+                &mut self.ir[..n],
+            );
             for i in 0..n {
                 let r = rho[i];
                 let inv = 1.0 / r;
@@ -356,29 +412,32 @@ impl Pipe {
                 let (u0, u1, u2) = (&self.pu[..m], &self.pu[1..m + 1], &self.pu[2..m + 2]);
                 let (p0, p1, p2) = (&self.pp[..m], &self.pp[1..m + 1], &self.pp[2..m + 2]);
                 let ir1 = &self.ir[1..m + 1];
-                let (lr, lu, lp) = (&mut self.lr[1..m + 1], &mut self.lu[1..m + 1], &mut self.lp[1..m + 1]);
-                let (rr, ru, rp) = (&mut self.rr[1..m + 1], &mut self.ru[1..m + 1], &mut self.rp[1..m + 1]);
+                let (lr, lu, lp) = (
+                    &mut self.lr[1..m + 1],
+                    &mut self.lu[1..m + 1],
+                    &mut self.lp[1..m + 1],
+                );
+                let (rr, ru, rp) = (
+                    &mut self.rr[1..m + 1],
+                    &mut self.ru[1..m + 1],
+                    &mut self.rp[1..m + 1],
+                );
                 #[inline(always)]
                 fn lim(a: f64, b: f64) -> f64 {
                     let pr = a * b;
                     let v = 2.0 * pr / (a + b);
-                    if pr > 0.0 {
-                        v
-                    } else {
-                        0.0
-                    }
+                    if pr > 0.0 { v } else { 0.0 }
                 }
                 if self.recon == 1 {
                     // Third-order upwind-biased face values (kappa = 1/3) with Koren's limiter:
                     // fewer cells per wavelength for the same accuracy, and no divisions.
                     #[inline(always)]
                     fn k3(a: f64, b: f64) -> f64 {
-                        let m = (2.0 * a).abs().min((2.0 * b).abs()).min(((a + 2.0 * b) * (1.0 / 3.0)).abs());
-                        if a * b > 0.0 {
-                            m.copysign(a)
-                        } else {
-                            0.0
-                        }
+                        let m = (2.0 * a)
+                            .abs()
+                            .min((2.0 * b).abs())
+                            .min(((a + 2.0 * b) * (1.0 / 3.0)).abs());
+                        if a * b > 0.0 { m.copysign(a) } else { 0.0 }
                     }
                     for i in 0..m {
                         let (cr, cu, cp) = (r1[i], u1[i], p1[i]);
@@ -388,7 +447,8 @@ impl Pipe {
                         let (srr, slr) = (k3(ar, br), k3(br, ar));
                         let (sru, slu) = (k3(au, bu), k3(bu, au));
                         let (srp, slp) = (k3(ap, bp), k3(bp, ap));
-                        let (dr, du, dp) = (0.5 * (srr + slr), 0.5 * (sru + slu), 0.5 * (srp + slp));
+                        let (dr, du, dp) =
+                            (0.5 * (srr + slr), 0.5 * (sru + slu), 0.5 * (srp + slp));
                         let r_ = cr - k * (cu * dr + cr * du);
                         let u_ = cu - k * (cu * du + dp * ir1[i]);
                         let p_ = cp - k * (cu * dp + GAMMA * cp * du);
@@ -436,7 +496,12 @@ impl Pipe {
                 let m = n - 1;
                 let (lr, lu, lp) = (&self.rr[..m], &self.ru[..m], &self.rp[..m]);
                 let (rr, ru, rp) = (&self.lr[1..m + 1], &self.lu[1..m + 1], &self.lp[1..m + 1]);
-                let (f0, f1, f2, sp) = (&mut self.f0[1..m + 1], &mut self.f1[1..m + 1], &mut self.f2[1..m + 1], &mut self.sp[1..m + 1]);
+                let (f0, f1, f2, sp) = (
+                    &mut self.f0[1..m + 1],
+                    &mut self.f1[1..m + 1],
+                    &mut self.f2[1..m + 1],
+                    &mut self.sp[1..m + 1],
+                );
                 let kq = (GAMMA + 1.0) / (2.0 * GAMMA);
                 let inv_gm1 = 1.0 / GM1;
                 for i in 0..m {
@@ -475,23 +540,67 @@ impl Pipe {
             }
         }
         // boundary faces
-        let c0 = Prim { rho: self.pr[0], u: self.pu[0], p: self.pp[0] };
+        let c0 = Prim {
+            rho: self.pr[0],
+            u: self.pu[0],
+            p: self.pp[0],
+        };
         let (fa, q0) = match bl {
-            Bc::Closed => (hllc(Prim { rho: c0.rho, u: -c0.u, p: c0.p }, c0), 0.0),
+            Bc::Closed => (
+                hllc(
+                    Prim {
+                        rho: c0.rho,
+                        u: -c0.u,
+                        p: c0.p,
+                    },
+                    c0,
+                ),
+                0.0,
+            ),
             Bc::Res { p0, rho0 } => {
-                let mut f = reservoir_face(Prim { rho: c0.rho, u: -c0.u, p: c0.p }, p0, rho0);
+                let mut f = reservoir_face(
+                    Prim {
+                        rho: c0.rho,
+                        u: -c0.u,
+                        p: c0.p,
+                    },
+                    p0,
+                    rho0,
+                );
                 f.u = -f.u;
                 (f.flux(), -f.u * self.af[0])
             }
             Bc::Open => {
-                let mut f = self.rad_l.solve(Prim { rho: c0.rho, u: -c0.u, p: c0.p }, self.af[0], dt);
+                let mut f = self.rad_l.solve(
+                    Prim {
+                        rho: c0.rho,
+                        u: -c0.u,
+                        p: c0.p,
+                    },
+                    self.af[0],
+                    dt,
+                );
                 f.u = -f.u;
                 (f.flux(), -f.u * self.af[0])
             }
         };
-        let cn = Prim { rho: self.pr[n - 1], u: self.pu[n - 1], p: self.pp[n - 1] };
+        let cn = Prim {
+            rho: self.pr[n - 1],
+            u: self.pu[n - 1],
+            p: self.pp[n - 1],
+        };
         let (fb, qn) = match br {
-            Bc::Closed => (hllc(cn, Prim { rho: cn.rho, u: -cn.u, p: cn.p }), 0.0),
+            Bc::Closed => (
+                hllc(
+                    cn,
+                    Prim {
+                        rho: cn.rho,
+                        u: -cn.u,
+                        p: cn.p,
+                    },
+                ),
+                0.0,
+            ),
             Bc::Res { p0, rho0 } => {
                 let f = reservoir_face(cn, p0, rho0);
                 (f.flux(), f.u * self.af[n])
@@ -509,16 +618,31 @@ impl Pipe {
         self.f2[n] = fb[2];
         self.sp[0] = c0.u.abs() + c0.a();
         self.sp[n] = cn.u.abs() + cn.a();
-        self.out_l = EndFlux { mdot: -fa[0] * self.af[0], edot: -fa[2] * self.af[0], q: q0 };
-        self.out_r = EndFlux { mdot: fb[0] * self.af[n], edot: fb[2] * self.af[n], q: qn };
+        self.out_l = EndFlux {
+            mdot: -fa[0] * self.af[0],
+            edot: -fa[2] * self.af[0],
+            q: q0,
+        };
+        self.out_r = EndFlux {
+            mdot: fb[0] * self.af[n],
+            edot: fb[2] * self.af[n],
+            q: qn,
+        };
         // 4. conservative update, then wall friction (kinetic energy to heat) and heat transfer to the wall
         {
             let (af0, af1) = (&self.af[..n], &self.af[1..n + 1]);
             let (g0a, g0b) = (&self.f0[..n], &self.f0[1..n + 1]);
             let (g1a, g1b) = (&self.f1[..n], &self.f1[1..n + 1]);
             let (g2a, g2b) = (&self.f2[..n], &self.f2[1..n + 1]);
-            let (iv, pp, fr, f2d, fd) = (&self.inv_vol[..n], &self.pp[..n], &self.fric[..n], &self.fric_2d[..n], &self.four_d[..n]);
-            let (rho_a, mom_a, ene_a) = (&mut self.rho[..n], &mut self.mom[..n], &mut self.ene[..n]);
+            let (iv, pp, fr, f2d, fd) = (
+                &self.inv_vol[..n],
+                &self.pp[..n],
+                &self.fric[..n],
+                &self.fric_2d[..n],
+                &self.four_d[..n],
+            );
+            let (rho_a, mom_a, ene_a) =
+                (&mut self.rho[..n], &mut self.mom[..n], &mut self.ene[..n]);
             let tw = self.t_wall;
             let inv_cv = 1.0 / CV;
             for i in 0..n {
@@ -544,7 +668,9 @@ impl Pipe {
                 ene_a[i] = rcv * tn + 0.5 * rho * un * un;
             }
         }
-        let smax = self.sp[..n + 1].iter().fold(0.0f64, |m, v| if *v > m { *v } else { m });
+        let smax = self.sp[..n + 1]
+            .iter()
+            .fold(0.0f64, |m, v| if *v > m { *v } else { m });
         if smax > self.smax_seen {
             self.smax_seen = smax;
         }
@@ -571,17 +697,21 @@ impl Pipe {
             let (u0, u1, u2) = (&sc.pu[..m], &sc.pu[1..m + 1], &sc.pu[2..m + 2]);
             let (p0, p1, p2) = (&sc.pp[..m], &sc.pp[1..m + 1], &sc.pp[2..m + 2]);
             let ir1 = &sc.ir[1..m + 1];
-            let (lr, lu, lp) = (&mut sc.lr[1..m + 1], &mut sc.lu[1..m + 1], &mut sc.lp[1..m + 1]);
-            let (rr, ru, rp) = (&mut sc.rr[1..m + 1], &mut sc.ru[1..m + 1], &mut sc.rp[1..m + 1]);
+            let (lr, lu, lp) = (
+                &mut sc.lr[1..m + 1],
+                &mut sc.lu[1..m + 1],
+                &mut sc.lp[1..m + 1],
+            );
+            let (rr, ru, rp) = (
+                &mut sc.rr[1..m + 1],
+                &mut sc.ru[1..m + 1],
+                &mut sc.rp[1..m + 1],
+            );
             #[inline(always)]
             fn lim(a: f32, b: f32) -> f32 {
                 let pr = a * b;
                 let v = 2.0 * pr / (a + b);
-                if pr > 0.0 {
-                    v
-                } else {
-                    0.0
-                }
+                if pr > 0.0 { v } else { 0.0 }
             }
             for i in 0..m {
                 let (cr, cu, cp) = (r1[i], u1[i], p1[i]);
@@ -614,7 +744,12 @@ impl Pipe {
             let m = n - 1;
             let (lr, lu, lp) = (&sc.rr[..m], &sc.ru[..m], &sc.rp[..m]);
             let (rr, ru, rp) = (&sc.lr[1..m + 1], &sc.lu[1..m + 1], &sc.lp[1..m + 1]);
-            let (f0, f1, f2, sp) = (&mut sc.f0[1..m + 1], &mut sc.f1[1..m + 1], &mut sc.f2[1..m + 1], &mut sc.sp[1..m + 1]);
+            let (f0, f1, f2, sp) = (
+                &mut sc.f0[1..m + 1],
+                &mut sc.f1[1..m + 1],
+                &mut sc.f2[1..m + 1],
+                &mut sc.sp[1..m + 1],
+            );
             let kq = ((GAMMA + 1.0) / (2.0 * GAMMA)) as f32;
             let inv_gm1 = (1.0 / GM1) as f32;
             for i in 0..m {
@@ -680,6 +815,21 @@ struct Scratch32 {
 impl Scratch32 {
     fn new(n: usize) -> Self {
         let v = |k| vec![0.0f32; k];
-        Scratch32 { pr: v(n), pu: v(n), pp: v(n), ir: v(n), lr: v(n), lu: v(n), lp: v(n), rr: v(n), ru: v(n), rp: v(n), f0: v(n + 1), f1: v(n + 1), f2: v(n + 1), sp: v(n + 1) }
+        Scratch32 {
+            pr: v(n),
+            pu: v(n),
+            pp: v(n),
+            ir: v(n),
+            lr: v(n),
+            lu: v(n),
+            lp: v(n),
+            rr: v(n),
+            ru: v(n),
+            rp: v(n),
+            f0: v(n + 1),
+            f1: v(n + 1),
+            f2: v(n + 1),
+            sp: v(n + 1),
+        }
     }
 }
