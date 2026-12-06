@@ -8,4 +8,10 @@ build = "build.rs"
 
 [dependencies]
 serde.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
 serde_json.workspace = true
+
+
+[build-dependencies]
+convert_case = "0.12.0"

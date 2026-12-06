@@ -4,9 +4,12 @@
 //! shift (the torque cut while the gearbox changes). Every setter takes effect on the next
 //! [`Engine::render`] call.
 
+use anyhow::bail;
+
+use crate::VehiclePreset;
 use crate::audio::Decim;
 use crate::engine::{Drive, Limiter, Mode, System};
-use crate::spec::{self, EngineSpec};
+use crate::spec::{EngineSpec, parse_preset_to_engine_spec};
 use std::f64::consts::PI;
 use std::fmt;
 
@@ -22,10 +25,6 @@ pub const DEFAULT_SEED: u64 = 0x9E37_79B9_7F4A_7C15;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
-    /// no preset has this id (see [`Engine::presets`])
-    UnknownPreset(String),
-    /// an embedded definition failed to parse (a bug in the crate's data, not in the caller's input)
-    BadDefinition { preset: String, reason: String },
     /// `start_rpm` was not a finite number
     BadStartRpm,
 }
@@ -33,10 +32,6 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::UnknownPreset(id) => write!(f, "unknown engine preset '{id}'"),
-            Error::BadDefinition { preset, reason } => {
-                write!(f, "engine definition '{preset}' is invalid: {reason}")
-            }
             Error::BadStartRpm => write!(f, "start_rpm must be finite"),
         }
     }
@@ -66,59 +61,34 @@ impl QualityPreset {
 /// Which engine (and the vehicle it pushes), how finely to simulate it, and the noise seed.
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
-    /// preset id, one of [`Engine::presets`]
-    pub preset: String,
+    /// which engine and vehicle, one of [`VehiclePreset::ALL`]
+    pub preset: VehiclePreset,
     pub quality: QualityPreset,
     pub seed: u64,
     /// starting engine speed, rpm. Zero or less: the engine starts from its resting speed.
     pub start_rpm: f64,
-    pub controls: Controls,
 }
 
 impl Default for EngineConfig {
     fn default() -> Self {
         EngineConfig {
-            preset: "ducati_1098_testastretta".into(),
+            preset: VehiclePreset::YamahaR1Crossplane,
             quality: QualityPreset::default(),
             seed: DEFAULT_SEED,
             start_rpm: 0.0,
-            controls: Controls::default(),
         }
     }
 }
 
 impl EngineConfig {
-    pub fn new(preset: impl Into<String>) -> Self {
+    pub fn new(preset: VehiclePreset) -> Self {
         EngineConfig {
-            preset: preset.into(),
+            preset,
             seed: DEFAULT_SEED,
             start_rpm: 0.0,
             ..Default::default()
         }
     }
-}
-
-/// The vehicle that comes with a preset.
-#[derive(Debug, Clone, PartialEq)]
-pub struct VehicleInfo {
-    pub name: String,
-    /// "car", "motorcycle" or "race car"
-    pub kind: String,
-    /// mass the engine pushes, with driver or rider, kg
-    pub mass_kg: f64,
-    pub gear_count: usize,
-}
-
-/// One entry of the preset library.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PresetInfo {
-    pub id: &'static str,
-    pub label: String,
-    pub cylinders: usize,
-    pub idle_rpm: f64,
-    pub redline_rpm: f64,
-    /// `None` for the presets whose definition has no vehicle: they get a generic car scaled to the engine
-    pub vehicle: Option<VehicleInfo>,
 }
 
 /// How a turbo's blow-off valve behaves on lift-off.
@@ -138,18 +108,26 @@ pub enum RevLimiter {
 
 /// Everything the caller sets. Kept apart from the simulation state so a diverged simulation can be
 /// rebuilt and the caller's inputs re-applied.
+///
+/// [`Engine::new`] applies these through the same setters as later changes, so the same rules hold:
+/// finite values are clamped to the ranges below, non-finite ones are ignored (the default stays).
 #[derive(Debug, Clone)]
 pub struct Controls {
+    /// 0..1
     pub throttle: f64,
+    /// 0..1
     pub brake: f64,
-    /// 0-based
+    /// 0-based, clamped to the gearbox
     pub gear: usize,
+    /// [`MIXTURE_MIN`]..[`MIXTURE_MAX`], 1.0 is stoichiometric
     pub mixture: f64,
-    /// Range from 0.0 - 100.0
+    /// 0..1, share of overrun cycles that are fuelled (see [`Engine::set_overrun_fuel`])
     pub overrun_fuel: f64,
+    /// 0..1, how much fuel wets the port walls (see [`Engine::set_liftoff_pops`])
     pub liftoff_pops: f64,
     pub limiter: RevLimiter,
     pub blow_off: Option<BlowOff>,
+    /// 0..16, 1 is the preset's default
     pub whistle: Option<f64>,
 }
 
@@ -181,54 +159,63 @@ pub struct Engine {
     level: f64,
     fade: f64,
     last_rpm: f64,
+    /// times the simulation diverged and was rebuilt (see [`Engine::recover`])
+    recoveries: u64,
+    /// counters of simulations discarded by [`Engine::recover`], so totals survive a rebuild
+    diag_base: crate::engine::Diag,
+}
+
+/// A snapshot of the simulation's internal health, for diagnostics and logging. Counters are
+/// running totals since the engine was created (they survive a recovery).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Diagnostics {
+    /// times the simulation produced non-finite values and was rebuilt from scratch
+    pub recoveries: u64,
+    /// combustion cycles planned (one per cylinder per engine cycle)
+    pub cycles: u64,
+    /// fueled cycles that should have fired but did not (mixture outside the flammable range)
+    pub misfires: u64,
+    /// cycles that ran on port-wall fuel film alone (injector off)
+    pub film_cycles: u64,
+    /// times a cylinder's energy went non-finite and was reset in place (should stay 0)
+    pub cyl_resets: u64,
+    /// largest port-wall film over all cylinders, in full charges (|film| / one cylinder's charge).
+    /// NaN or infinite means the film model has diverged.
+    pub film_max: f64,
+    /// throttle the cylinders actually see after shaping, idle control and traction control, 0..1
+    pub throttle_eff: f64,
+    /// traction control's throttle factor, 1 = not intervening (1 for the generic car)
+    pub traction: f64,
+    /// clutch fully engaged
+    pub clutch_locked: bool,
+    /// rev limiter currently cutting
+    pub limiter: bool,
 }
 
 impl Engine {
-    /// Every engine/vehicle preset, in the library's order (singles first, then by size).
-    pub fn presets() -> Vec<PresetInfo> {
-        spec::names()
-            .into_iter()
-            .filter_map(|id| {
-                let s = spec::preset(id).ok()?;
-                let vehicle = s.vehicle.as_ref().map(|v| {
-                    let d = Drive::for_engine(&s, 0, 0.0);
-                    VehicleInfo {
-                        name: v.name.clone(),
-                        kind: v.kind.clone(),
-                        mass_kg: d.mass,
-                        gear_count: d.gears.len(),
-                    }
-                });
-                Some(PresetInfo {
-                    id,
-                    label: s.label.clone(),
-                    cylinders: s.n(),
-                    idle_rpm: s.idle,
-                    redline_rpm: s.redline,
-                    vehicle,
-                })
-            })
-            .collect()
-    }
-
-    pub fn new(cfg: EngineConfig, controls: Controls) -> Result<Engine, Error> {
+    pub fn new(cfg: EngineConfig, controls: Controls) -> anyhow::Result<Engine> {
         if !cfg.start_rpm.is_finite() {
-            return Err(Error::BadStartRpm);
+            bail!(Error::BadStartRpm);
         }
-        let spec = spec::preset(&cfg.preset)?;
+
+        let spec =
+            parse_preset_to_engine_spec(cfg.preset.json()).expect("preset needs to parse to run");
+
         let quality = crate::quality(cfg.quality.name());
         let k = (quality.rate / SAMPLE_RATE as f64).round() as usize;
         let mut engine = Engine {
             sys: System::build(&spec, &quality, cfg.seed),
             spec,
             cfg,
-            controls,
+            controls: Controls::default(),
             k,
             dec: [Decim::new(k), Decim::new(k), Decim::new(k), Decim::new(k)],
             env: 0.0,
             level: 4.0,
             fade: 0.0,
             last_rpm: 0.0,
+            recoveries: 0,
+            diag_base: Default::default(),
         };
 
         let start = engine.cfg.start_rpm;
@@ -238,8 +225,8 @@ impl Engine {
             engine.sys.omega = start * PI / 30.0;
         }
 
-        engine.enter_drive(0, 0.0);
-        engine.apply_controls();
+        engine.enter_drive(controls.gear, 0.0);
+        engine.apply_controls(&controls);
         engine.last_rpm = engine.sys.rpm();
 
         Ok(engine)
@@ -255,28 +242,23 @@ impl Engine {
         self.sys.mode = Mode::Drive(d);
     }
 
-    fn apply_controls(&mut self) {
-        let c = &self.controls;
-        self.sys.throttle_cmd = c.throttle;
-        self.sys.phi = c.mixture;
-        self.sys.overrun_fuel = c.overrun_fuel;
-        self.sys.liftoff = c.liftoff_pops;
-        self.sys.limiter_kind = match c.limiter {
-            RevLimiter::Fuel => Limiter::FuelCut,
-            RevLimiter::Spark => Limiter::SparkCut,
-        };
+    /// Apply every control through its public setter, so construction, recovery and live changes
+    /// share one validation path (an unclamped value here once let liftoff 10 blow up the film model).
+    fn apply_controls(&mut self, c: &Controls) {
+        self.set_throttle(c.throttle);
+        self.set_brake(c.brake);
+        self.set_mixture(c.mixture);
+        self.set_overrun_fuel(c.overrun_fuel);
+        self.set_liftoff_pops(c.liftoff_pops);
+        self.set_rev_limiter(c.limiter);
         if let Some(b) = c.blow_off {
-            self.sys.set_blowoff(match b {
-                BlowOff::Closed => "none",
-                BlowOff::Recirculate => "recirc",
-                BlowOff::Vent => "vent",
-            });
+            self.set_blow_off(b);
         }
         if let Some(w) = c.whistle {
-            self.sys.set_whistle(w);
+            self.set_whistle(w);
         }
-        if let Mode::Drive(d) = &mut self.sys.mode {
-            d.brake = c.brake;
+        if let Mode::Drive(d) = &self.sys.mode {
+            self.controls.gear = d.gear;
         }
     }
 
@@ -368,7 +350,8 @@ impl Engine {
     /// Turbo whistle gain, 0..16 (1 is the preset's default). No effect on an engine without a turbo.
     pub fn set_whistle(&mut self, gain: f64) {
         if gain.is_finite() {
-            self.controls.whistle = Some(gain.clamp(0.0, 16.0));
+            let gain = gain.clamp(0.0, 16.0);
+            self.controls.whistle = Some(gain);
             self.sys.set_whistle(gain);
         }
     }
@@ -418,6 +401,40 @@ impl Engine {
 
     pub fn redline_rpm(&self) -> f64 {
         self.spec.redline
+    }
+
+    /// Internal health of the simulation (see [`Diagnostics`]). Cheap; fine to call every block.
+    pub fn diagnostics(&self) -> Diagnostics {
+        let d = &self.sys.diag;
+        let charge = self.sys.af_charge().max(1e-12);
+        let film_max = self
+            .sys
+            .cyls
+            .iter()
+            .map(|c| c.film / charge)
+            .fold(0.0f64, |m, f| {
+                if f.is_finite() && m.is_finite() {
+                    m.max(f.abs())
+                } else {
+                    f64::NAN
+                }
+            });
+        let (traction, clutch_locked) = match &self.sys.mode {
+            Mode::Drive(d) => (d.tc, d.locked),
+            _ => (1.0, false),
+        };
+        Diagnostics {
+            recoveries: self.recoveries,
+            cycles: self.diag_base.cycles + d.cycles,
+            misfires: self.diag_base.misfires + d.misfires,
+            film_cycles: self.diag_base.film_cycles + d.film_cycles,
+            cyl_resets: self.diag_base.cyl_resets + d.cyl_resets,
+            film_max,
+            throttle_eff: self.sys.throttle_eff,
+            traction,
+            clutch_locked,
+            limiter: self.sys.limiter,
+        }
     }
 
     // ------------------------------------------------------------------ audio
@@ -472,6 +489,12 @@ impl Engine {
     /// The simulation produced non-finite values. Rebuild it at the last good engine speed and gear and
     /// re-apply the caller's inputs, instead of staying silent forever.
     fn recover(&mut self) {
+        self.recoveries += 1;
+        let old = self.sys.diag;
+        self.diag_base.cycles += old.cycles;
+        self.diag_base.misfires += old.misfires;
+        self.diag_base.film_cycles += old.film_cycles;
+        self.diag_base.cyl_resets += old.cyl_resets;
         let q = crate::quality(self.cfg.quality.name());
         self.sys = System::build(&self.spec, &q, self.cfg.seed);
         let rpm = if self.last_rpm.is_finite() {
@@ -481,7 +504,8 @@ impl Engine {
         };
         self.sys.omega = rpm * PI / 30.0;
         self.enter_drive(self.controls.gear, self.sys.omega);
-        self.apply_controls();
+        let controls = self.controls.clone();
+        self.apply_controls(&controls);
         self.dec = [
             Decim::new(self.k),
             Decim::new(self.k),

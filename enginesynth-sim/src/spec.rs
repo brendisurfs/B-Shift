@@ -2,9 +2,8 @@
 //! bore, stroke, firing angles, valve events, pipe lengths and diameters.
 //! SI units (metres, kg); angles in crank degrees.
 
+use anyhow::bail;
 use serde::{Deserialize, Serialize};
-
-include!(concat!(env!("OUT_DIR"), "/defs.rs"));
 
 fn nan() -> f64 {
     f64::NAN
@@ -93,7 +92,14 @@ impl CamSpec {
         };
         let (ivo, ivc) = widen(self.ivo, self.ivc, self.in_lift);
         let (evo, evc) = widen(self.evo, self.evc, self.ex_lift);
-        Events { ivo, ivc, evo, evc, in_lift: self.in_lift, ex_lift: self.ex_lift }
+        Events {
+            ivo,
+            ivc,
+            evo,
+            evc,
+            in_lift: self.in_lift,
+            ex_lift: self.ex_lift,
+        }
     }
 }
 
@@ -328,9 +334,12 @@ fn is_one_usize(n: &usize) -> bool {
 
 impl BoostSpec {
     /// Fill derived fields from the engine's displacement (m^3, four-stroke convention) and speeds.
-    fn finish(&mut self, disp: f64, redline: f64) -> Result<(), String> {
+    fn finish(&mut self, disp: f64, redline: f64) -> anyhow::Result<()> {
         if self.kind != "roots" && self.kind != "twin_screw" && self.kind != "turbo" {
-            return Err(format!("boost kind '{}' is not modelled (roots, twin_screw, turbo)", self.kind));
+            bail!(
+                "boost kind '{}' is not modelled (roots, twin_screw, turbo)",
+                self.kind
+            );
         }
         let fill = |x: &mut f64, v: f64| {
             if x.is_nan() {
@@ -345,7 +354,7 @@ impl BoostSpec {
             self.throttle = "before".into();
         }
         if self.throttle != "before" && self.throttle != "after" {
-            return Err("boost throttle must be \"before\" or \"after\" the blower".into());
+            bail!("boost throttle must be \"before\" or \"after\" the blower");
         }
         fill(&mut self.displacement, 0.4 * disp);
         let vd = self.displacement;
@@ -353,7 +362,11 @@ impl BoostSpec {
         fill(&mut self.vi, if screw { 1.8 } else { 1.0 });
         fill(&mut self.inlet_vol, 0.35 * vd);
         fill(&mut self.outlet_vol, 0.6 * vd);
-        let n = if screw { self.lobes } else { self.rotors * self.lobes } as f64;
+        let n = if screw {
+            self.lobes
+        } else {
+            self.rotors * self.lobes
+        } as f64;
         // a pocket's port: about as wide as the pocket is long, so its area scales as a pocket's
         // volume to the 2/3 (estimate)
         fill(&mut self.port_area, 0.6 * (vd / n).powf(2.0 / 3.0));
@@ -373,7 +386,7 @@ impl BoostSpec {
             fill(&mut b.shut_kpa, -10.0);
             fill(&mut b.tau, 0.05);
             if !(b.shut_kpa > b.open_kpa) {
-                return Err("bypass shut_kpa must be above open_kpa".into());
+                bail!("bypass shut_kpa must be above open_kpa");
             }
         }
         if let Some(ic) = self.intercooler.as_mut() {
@@ -383,13 +396,13 @@ impl BoostSpec {
             fill(&mut ic.t_cool, 293.15);
         }
         if !(self.displacement > 0.0 && self.drive_ratio > 0.0 && self.lobes >= 2) {
-            return Err("boost needs a positive displacement, drive ratio and at least two lobes".into());
+            bail!("boost needs a positive displacement, drive ratio and at least two lobes");
         }
         Ok(())
     }
 
     /// Size a turbocharger for the engine (every rule here is an estimate; see docs/physics.md, "Turbochargers").
-    fn finish_turbo(&mut self, disp: f64, redline: f64) -> Result<(), String> {
+    fn finish_turbo(&mut self, disp: f64, redline: f64) -> anyhow::Result<()> {
         let fill = |x: &mut f64, v: f64| {
             if x.is_nan() {
                 *x = v;
@@ -398,13 +411,25 @@ impl BoostSpec {
         // parallel turbos: each one (and its intercooler) is sized for its share of the engine
         let count = self.turbo.as_ref().map_or(1, |t| t.count);
         if !(1..=2).contains(&count) {
-            return Err("turbo count must be 1 or 2".into());
+            bail!("turbo count must be 1 or 2");
         }
         let disp = disp / count as f64;
         self.throttle = "after".into();
         fill(&mut self.boost_bar, 0.7);
         // the blower fields mean nothing here; zero them so the spec round-trips through JSON (NaN does not)
-        for x in [&mut self.displacement, &mut self.drive_ratio, &mut self.helix, &mut self.vi, &mut self.inlet_vol, &mut self.port_area, &mut self.leak_area, &mut self.carry, &mut self.mech_eff, &mut self.drag, &mut self.boost_rpm] {
+        for x in [
+            &mut self.displacement,
+            &mut self.drive_ratio,
+            &mut self.helix,
+            &mut self.vi,
+            &mut self.inlet_vol,
+            &mut self.port_area,
+            &mut self.leak_area,
+            &mut self.carry,
+            &mut self.mech_eff,
+            &mut self.drag,
+            &mut self.boost_rpm,
+        ] {
             fill(x, 0.0);
         }
         fill(&mut self.outlet_vol, 0.3e-3);
@@ -414,8 +439,15 @@ impl BoostSpec {
             fill(&mut ic.effectiveness, 0.7);
             fill(&mut ic.t_cool, 293.15);
         }
-        let t = self.turbo.get_or_insert_with(|| serde_json::from_str("{}").unwrap());
-        let (cp, r, t_atm, rho_atm) = (crate::gas::CP, crate::gas::R_GAS, crate::gas::T_ATM, crate::gas::RHO_ATM);
+        let t = self
+            .turbo
+            .get_or_insert_with(|| serde_json::from_str("{}").unwrap());
+        let (cp, r, t_atm, rho_atm) = (
+            crate::gas::CP,
+            crate::gas::R_GAS,
+            crate::gas::T_ATM,
+            crate::gas::RHO_ATM,
+        );
         fill(&mut t.match_rpm, 0.6 * redline);
         fill(&mut t.eta_c, 0.74);
         fill(&mut t.phi_d, 0.11);
@@ -424,7 +456,13 @@ impl BoostSpec {
         let pr = 1.0 + self.boost_bar * 1e5 / 101_325.0;
         // air at the match speed: the charge is denser by the pressure ratio, less the heating
         // an intercooler does not take out (volumetric efficiency 0.9)
-        let m_d = rho_atm * 0.5 * disp * t.match_rpm / 60.0 * 0.9 * pr.powf(if self.intercooler.is_some() { 0.85 } else { 0.7 });
+        let m_d = rho_atm * 0.5 * disp * t.match_rpm / 60.0
+            * 0.9
+            * pr.powf(if self.intercooler.is_some() {
+                0.85
+            } else {
+                0.7
+            });
         fill(&mut t.surge_ratio, 1.25);
         fill(&mut t.choke_ratio, 1.5);
         // head at the design flow on the stable branch (falls quadratically from the surge peak to choke)
@@ -462,7 +500,10 @@ impl BoostSpec {
         // taken as 52 mm, an estimate), scaled with diameter^5 (geometric similarity)
         fill(&mut t.inertia, 2.7e-5 * (t.d2 / 0.052).powi(5));
         fill(&mut t.bearing_w, 400.0 * (t.d2 / 0.046).powi(2));
-        fill(&mut t.wg_d, 0.7 * (4.0 * t.turbine_area / std::f64::consts::PI).sqrt());
+        fill(
+            &mut t.wg_d,
+            0.7 * (4.0 * t.turbine_area / std::f64::consts::PI).sqrt(),
+        );
         fill(&mut t.wg_crack_bar, self.boost_bar - 0.08);
         fill(&mut t.wg_span_bar, 0.15);
         fill(&mut t.wg_tau, 0.05);
@@ -471,7 +512,7 @@ impl BoostSpec {
             t.bov = "vent".into();
         }
         if !["vent", "recirc", "none"].contains(&t.bov.as_str()) {
-            return Err("turbo bov must be vent, recirc or none".into());
+            bail!("turbo bov must be vent, recirc or none");
         }
         fill(&mut t.bov_d, 0.022 * (disp * 1000.0).sqrt().max(1.0));
         fill(&mut t.bov_open_kpa, 25.0);
@@ -479,13 +520,17 @@ impl BoostSpec {
         fill(&mut t.bov_tau, 0.005);
         if t.charge_pipes.is_empty() {
             let d = (1.1 * t.d2).max(0.045);
-            t.charge_pipes = if self.intercooler.is_some() { vec![[0.6, d], [0.8, d]] } else { vec![[0.8, d]] };
+            t.charge_pipes = if self.intercooler.is_some() {
+                vec![[0.6, d], [0.8, d]]
+            } else {
+                vec![[0.8, d]]
+            };
         }
         fill(&mut t.knock_retard, 0.0);
         fill(&mut t.knock_onset_bar, 1.4);
         fill(&mut t.whistle, 1.0);
         if !(t.d2 > 0.0 && t.turbine_area > 0.0 && t.inertia > 0.0) {
-            return Err("turbo sizing failed".into());
+            bail!("turbo sizing failed");
         }
         Ok(())
     }
@@ -535,31 +580,52 @@ pub struct VehicleSpec {
 }
 
 impl VehicleSpec {
-    fn check(&self) -> Result<(), String> {
+    fn check(&self) -> anyhow::Result<()> {
         let pos = |x: Option<f64>| x.map_or(true, |v| v.is_finite() && v > 0.0);
         if self.name.trim().is_empty() {
-            return Err("vehicle: name is empty".into());
+            bail!("vehicle: name is empty");
         }
         if !matches!(self.kind.as_str(), "car" | "motorcycle" | "race car") {
-            return Err(format!("vehicle: kind must be \"car\", \"motorcycle\" or \"race car\", not {:?}", self.kind));
+            bail!(
+                "vehicle: kind must be \"car\", \"motorcycle\" or \"race car\", not {:?}",
+                self.kind
+            );
         }
         if !(self.curb_kg.is_finite() && self.curb_kg > 0.0) {
-            return Err("vehicle: curb_kg must be positive".into());
+            bail!("vehicle: curb_kg must be positive");
         }
         if !(1..=10).contains(&self.gear_count) {
-            return Err("vehicle: gear_count must be 1 to 10".into());
+            bail!("vehicle: gear_count must be 1 to 10");
         }
         if !self.gears.is_empty() && self.gears.len() != self.gear_count {
-            return Err(format!("vehicle: {} gear ratios for gear_count {}", self.gears.len(), self.gear_count));
+            bail!(
+                "vehicle: {} gear ratios for gear_count {}",
+                self.gears.len(),
+                self.gear_count
+            );
         }
-        if !self.gears.iter().all(|&g| g.is_finite() && g > 0.0) || !self.gears.windows(2).all(|w| w[1] < w[0]) {
-            return Err("vehicle: gears must be positive and fall from first to top".into());
+        if !self.gears.iter().all(|&g| g.is_finite() && g > 0.0)
+            || !self.gears.windows(2).all(|w| w[1] < w[0])
+        {
+            bail!("vehicle: gears must be positive and fall from first to top");
         }
-        if !matches!(self.driven.as_deref(), None | Some("front") | Some("rear") | Some("all")) {
-            return Err(format!("vehicle: driven must be \"front\", \"rear\" or \"all\", not {:?}", self.driven));
+        if !matches!(
+            self.driven.as_deref(),
+            None | Some("front") | Some("rear") | Some("all")
+        ) {
+            bail!(
+                "vehicle: driven must be \"front\", \"rear\" or \"all\", not {:?}",
+                self.driven
+            );
         }
-        if !(pos(self.final_drive) && pos(self.wheel_radius_m) && pos(self.cda_m2) && pos(self.top_speed_kmh)) {
-            return Err("vehicle: final_drive, wheel_radius_m, cda_m2 and top_speed_kmh must be positive when given".into());
+        if !(pos(self.final_drive)
+            && pos(self.wheel_radius_m)
+            && pos(self.cda_m2)
+            && pos(self.top_speed_kmh))
+        {
+            bail!(
+                "vehicle: final_drive, wheel_radius_m, cda_m2 and top_speed_kmh must be positive when given"
+            );
         }
         Ok(())
     }
@@ -783,15 +849,17 @@ pub struct EngineSpec {
 
 impl EngineSpec {
     /// Fill every derived field that the definition left out, and check the rest.
-    pub fn finish(mut self) -> Result<EngineSpec, String> {
+    pub fn finish(mut self) -> anyhow::Result<EngineSpec> {
         let n = self.firing.len();
         if n == 0 {
-            return Err("no cylinders".into());
+            bail!("no cylinders");
         }
+
         let wankel = self.kind == "wankel";
+
         if wankel {
             if !(self.ecc > 0.0 && self.rotor_r > 0.0 && self.rotor_w > 0.0) || n % 3 != 0 {
-                return Err("a wankel needs ecc, rotor_r, rotor_w and three chambers per rotor".into());
+                bail!("a wankel needs ecc, rotor_r, rotor_w and three chambers per rotor");
             }
             // stand-in piston dimensions of about the same four-stroke-equivalent size, used only
             // by the plumbing rules of thumb below
@@ -805,19 +873,23 @@ impl EngineSpec {
                 self.rod = 0.15;
             }
         } else if !(self.bore > 0.0 && self.stroke > 0.0 && self.rod > 0.0) {
-            return Err("a piston engine needs bore, stroke and rod".into());
+            bail!("a piston engine needs bore, stroke and rod");
         }
+
         if self.bank.is_empty() {
             self.bank = vec![0; n];
         }
+
         if self.slot.is_empty() {
             self.slot = (0..n).collect();
         }
+
         if self.bank.len() != n || self.slot.len() != n {
-            return Err("bank and slot need one entry per cylinder".into());
+            bail!("bank and slot need one entry per cylinder");
         }
+
         if !self.bank_dirs.is_empty() && self.bank.iter().any(|b| *b >= self.bank_dirs.len()) {
-            return Err("a cylinder refers to a bank that bank_dirs does not list".into());
+            bail!("a cylinder refers to a bank that bank_dirs does not list");
         }
         let units = n / if wankel { 3 } else { 1 };
         let bore = self.bore;
@@ -832,11 +904,23 @@ impl EngineSpec {
         fill(&mut self.evo, 54.0);
         fill(&mut self.evc, 14.0);
         // one big valve where a head has a single intake or exhaust valve
-        fill(&mut self.in_valve_d, if self.in_valves == 1 { 0.48 } else { 0.38 } * bore);
-        fill(&mut self.ex_valve_d, if self.ex_valves == 1 { 0.40 } else { 0.32 } * bore);
+        fill(
+            &mut self.in_valve_d,
+            if self.in_valves == 1 { 0.48 } else { 0.38 } * bore,
+        );
+        fill(
+            &mut self.ex_valve_d,
+            if self.ex_valves == 1 { 0.40 } else { 0.32 } * bore,
+        );
         let (ivd, evd) = (self.in_valve_d, self.ex_valve_d);
-        fill(&mut self.in_lift, if self.in_valves == 1 { 0.27 } else { 0.32 } * ivd);
-        fill(&mut self.ex_lift, if self.ex_valves == 1 { 0.28 } else { 0.33 } * evd);
+        fill(
+            &mut self.in_lift,
+            if self.in_valves == 1 { 0.27 } else { 0.32 } * ivd,
+        );
+        fill(
+            &mut self.ex_lift,
+            if self.ex_valves == 1 { 0.28 } else { 0.33 } * evd,
+        );
         fill(&mut self.runner_len, 0.30);
         fill(&mut self.runner_d, 0.45 * bore);
         fill(&mut self.plenum_vol, 1.2e-3 * vd_l);
@@ -868,35 +952,44 @@ impl EngineSpec {
         fill(&mut self.idle, 850.0);
         fill(&mut self.heat_q, 2.5e6);
         if self.primary_len.len() != units {
-            return Err(format!("primary_len needs {units} entries"));
+            bail!("primary_len needs {units} entries");
         }
         if !self.runner_len_cyl.is_empty() && self.runner_len_cyl.len() != units {
-            return Err(format!("runner_len_cyl needs {units} entries"));
+            bail!("runner_len_cyl needs {units} entries");
         }
         let mut seen = vec![false; units];
         for g in &self.groups {
             for &i in g {
                 if i >= units || seen[i] {
-                    return Err("exhaust groups must list every cylinder exactly once".into());
+                    bail!("exhaust groups must list every cylinder exactly once");
                 }
                 seen[i] = true;
             }
         }
         if seen.iter().any(|s| !s) {
-            return Err("exhaust groups must list every cylinder exactly once".into());
+            bail!("exhaust groups must list every cylinder exactly once");
         }
         if self.cam_high.is_some() && !(self.cam_switch_rpm > 0.0) {
-            return Err("cam_high needs cam_switch_rpm".into());
+            bail!("cam_high needs cam_switch_rpm");
         }
         if self.boost.is_some() {
             if self.itb || self.kind == "two_stroke" || !self.chamber.is_empty() {
-                return Err("boost needs an engine with one throttle and a plenum (not individual throttles, not a two-stroke)".into());
+                bail!(
+                    "boost needs an engine with one throttle and a plenum (not individual throttles, not a two-stroke)"
+                );
             }
             let (disp, redline) = (self.disp(), self.redline);
             self.boost.as_mut().unwrap().finish(disp, redline)?;
-            let count = self.boost.as_ref().and_then(|b| b.turbo.as_ref()).map_or(1, |t| t.count);
+            let count = self
+                .boost
+                .as_ref()
+                .and_then(|b| b.turbo.as_ref())
+                .map_or(1, |t| t.count);
             if count > 1 && self.groups.len() % count != 0 {
-                return Err(format!("{count} parallel turbos need the exhaust groups to split evenly between them ({} groups)", self.groups.len()));
+                bail!(
+                    "{count} parallel turbos need the exhaust groups to split evenly between them ({} groups)",
+                    self.groups.len()
+                );
             }
         }
         if let Some(v) = &self.vehicle {
@@ -907,7 +1000,14 @@ impl EngineSpec {
 
     /// Seat-to-seat valve events for the low (or only) cam, or the high cam.
     pub fn events(&self, high: bool) -> Events {
-        let base = Events { ivo: self.ivo, ivc: self.ivc, evo: self.evo, evc: self.evc, in_lift: self.in_lift, ex_lift: self.ex_lift };
+        let base = Events {
+            ivo: self.ivo,
+            ivc: self.ivc,
+            evo: self.evo,
+            evc: self.evc,
+            in_lift: self.in_lift,
+            ex_lift: self.ex_lift,
+        };
         match (high, &self.cam_high, &self.cam) {
             (true, Some(c), _) => c.seat_events(),
             (_, _, Some(c)) => c.seat_events(),
@@ -916,7 +1016,10 @@ impl EngineSpec {
     }
     /// Intake runner length for a cylinder (or rotor).
     pub fn runner_len_of(&self, unit: usize) -> f64 {
-        self.runner_len_cyl.get(unit).copied().unwrap_or(self.runner_len)
+        self.runner_len_cyl
+            .get(unit)
+            .copied()
+            .unwrap_or(self.runner_len)
     }
 
     pub fn n(&self) -> usize {
@@ -927,11 +1030,7 @@ impl EngineSpec {
     }
     /// Working chambers that share one intake runner and one exhaust primary (3 on a rotor).
     pub fn chambers_per_unit(&self) -> usize {
-        if self.is_wankel() {
-            3
-        } else {
-            1
-        }
+        if self.is_wankel() { 3 } else { 1 }
     }
     /// Cylinders, or rotors.
     pub fn units(&self) -> usize {
@@ -973,17 +1072,13 @@ impl EngineSpec {
     }
 }
 
-/// Ids of every built-in engine, in library order.
-pub fn names() -> Vec<&'static str> {
-    DEFS.iter().map(|(id, _)| *id).collect()
-}
-
 /// Parse a definition (the JSON text of an `engines/defs` file) into a complete spec.
-pub fn parse(json: &str) -> Result<EngineSpec, String> {
-    serde_json::from_str::<EngineSpec>(json).map_err(|e| e.to_string())?.finish()
-}
-
-pub fn preset(name: &str) -> Result<EngineSpec, crate::Error> {
-    let (_, json) = DEFS.iter().find(|(id, _)| *id == name).ok_or_else(|| crate::Error::UnknownPreset(name.to_string()))?;
-    parse(json).map_err(|reason| crate::Error::BadDefinition { preset: name.to_string(), reason })
+pub fn parse_preset_to_engine_spec(json: &str) -> anyhow::Result<EngineSpec> {
+    match serde_json::from_str::<EngineSpec>(json) {
+        Ok(parsed) => parsed.finish(),
+        Err(why) => {
+            tracing::error!(%why);
+            bail!(why)
+        }
+    }
 }
