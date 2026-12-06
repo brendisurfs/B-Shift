@@ -71,8 +71,6 @@ impl DualSenseController {
     const LDPAD_Y: usize = 2;
     const RDPAD_X: usize = 3;
     const RDPAD_Y: usize = 4;
-    const LEFT_TRIGGER: usize = 5;
-    const RIGHT_TRIGGER: usize = 6;
     const BUMPERS: usize = 9; // index for bumper in input buf.
 
     pub(crate) fn on_trigger_change<F>(
@@ -216,5 +214,42 @@ pub fn run_controller_event_loop(cfg: EventLoopConfig) -> anyhow::Result<()> {
                 tracing::warn!("Queue full, dropping event: {shift_action:?}");
             };
         });
+    }
+}
+
+// wireless/bluetooth mapping
+//
+//
+#[cfg(test)]
+mod tests {
+    use crate::controller::dualsense::{BumperState, MAX_READ_TIMEOUT, PID, VID};
+
+    #[test]
+    fn test_wireless_mapping() {
+        const BUMPER_INDEX: usize = 10; // index for bumper in input buf.
+        const MASK: u8 = 0b1111; // upper bits are Share/Options/L3/R3
+        let api = hidapi::HidApi::new().expect("hidapi should open");
+        let device = api.open(VID, PID).expect("api should open");
+        dbg!(device.get_product_string(), device.get_device_info());
+
+        // size of the controls coming in
+        let mut buf = [0u8; 12];
+
+        // NON-TERMINATING
+        //     loop {
+        //         let len = device
+        //             .read_timeout(&mut buf, MAX_READ_TIMEOUT)
+        //             .expect("read timeout");
+        //
+        //         if len == 0 {
+        //             continue;
+        //         }
+        //
+        //         let Some(b) = buf.get(BUMPER_INDEX) else {
+        //             continue;
+        //         };
+        //
+        //         let state = BumperState::from_report_byte(*b);
+        //     }
     }
 }
