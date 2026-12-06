@@ -334,12 +334,12 @@ fn is_one_usize(n: &usize) -> bool {
 
 impl BoostSpec {
     /// Fill derived fields from the engine's displacement (m^3, four-stroke convention) and speeds.
-    fn finish(&mut self, disp: f64, redline: f64) -> Result<(), String> {
+    fn finish(&mut self, disp: f64, redline: f64) -> anyhow::Result<()> {
         if self.kind != "roots" && self.kind != "twin_screw" && self.kind != "turbo" {
-            return Err(format!(
+            bail!(
                 "boost kind '{}' is not modelled (roots, twin_screw, turbo)",
                 self.kind
-            ));
+            );
         }
         let fill = |x: &mut f64, v: f64| {
             if x.is_nan() {
@@ -354,7 +354,7 @@ impl BoostSpec {
             self.throttle = "before".into();
         }
         if self.throttle != "before" && self.throttle != "after" {
-            return Err("boost throttle must be \"before\" or \"after\" the blower".into());
+            bail!("boost throttle must be \"before\" or \"after\" the blower");
         }
         fill(&mut self.displacement, 0.4 * disp);
         let vd = self.displacement;
@@ -386,7 +386,7 @@ impl BoostSpec {
             fill(&mut b.shut_kpa, -10.0);
             fill(&mut b.tau, 0.05);
             if !(b.shut_kpa > b.open_kpa) {
-                return Err("bypass shut_kpa must be above open_kpa".into());
+                bail!("bypass shut_kpa must be above open_kpa");
             }
         }
         if let Some(ic) = self.intercooler.as_mut() {
@@ -396,15 +396,13 @@ impl BoostSpec {
             fill(&mut ic.t_cool, 293.15);
         }
         if !(self.displacement > 0.0 && self.drive_ratio > 0.0 && self.lobes >= 2) {
-            return Err(
-                "boost needs a positive displacement, drive ratio and at least two lobes".into(),
-            );
+            bail!("boost needs a positive displacement, drive ratio and at least two lobes");
         }
         Ok(())
     }
 
     /// Size a turbocharger for the engine (every rule here is an estimate; see docs/physics.md, "Turbochargers").
-    fn finish_turbo(&mut self, disp: f64, redline: f64) -> Result<(), String> {
+    fn finish_turbo(&mut self, disp: f64, redline: f64) -> anyhow::Result<()> {
         let fill = |x: &mut f64, v: f64| {
             if x.is_nan() {
                 *x = v;
@@ -413,7 +411,7 @@ impl BoostSpec {
         // parallel turbos: each one (and its intercooler) is sized for its share of the engine
         let count = self.turbo.as_ref().map_or(1, |t| t.count);
         if !(1..=2).contains(&count) {
-            return Err("turbo count must be 1 or 2".into());
+            bail!("turbo count must be 1 or 2");
         }
         let disp = disp / count as f64;
         self.throttle = "after".into();
@@ -514,7 +512,7 @@ impl BoostSpec {
             t.bov = "vent".into();
         }
         if !["vent", "recirc", "none"].contains(&t.bov.as_str()) {
-            return Err("turbo bov must be vent, recirc or none".into());
+            bail!("turbo bov must be vent, recirc or none");
         }
         fill(&mut t.bov_d, 0.022 * (disp * 1000.0).sqrt().max(1.0));
         fill(&mut t.bov_open_kpa, 25.0);
@@ -532,7 +530,7 @@ impl BoostSpec {
         fill(&mut t.knock_onset_bar, 1.4);
         fill(&mut t.whistle, 1.0);
         if !(t.d2 > 0.0 && t.turbine_area > 0.0 && t.inertia > 0.0) {
-            return Err("turbo sizing failed".into());
+            bail!("turbo sizing failed");
         }
         Ok(())
     }
@@ -582,50 +580,52 @@ pub struct VehicleSpec {
 }
 
 impl VehicleSpec {
-    fn check(&self) -> Result<(), String> {
+    fn check(&self) -> anyhow::Result<()> {
         let pos = |x: Option<f64>| x.map_or(true, |v| v.is_finite() && v > 0.0);
         if self.name.trim().is_empty() {
-            return Err("vehicle: name is empty".into());
+            bail!("vehicle: name is empty");
         }
         if !matches!(self.kind.as_str(), "car" | "motorcycle" | "race car") {
-            return Err(format!(
+            bail!(
                 "vehicle: kind must be \"car\", \"motorcycle\" or \"race car\", not {:?}",
                 self.kind
-            ));
+            );
         }
         if !(self.curb_kg.is_finite() && self.curb_kg > 0.0) {
-            return Err("vehicle: curb_kg must be positive".into());
+            bail!("vehicle: curb_kg must be positive");
         }
         if !(1..=10).contains(&self.gear_count) {
-            return Err("vehicle: gear_count must be 1 to 10".into());
+            bail!("vehicle: gear_count must be 1 to 10");
         }
         if !self.gears.is_empty() && self.gears.len() != self.gear_count {
-            return Err(format!(
+            bail!(
                 "vehicle: {} gear ratios for gear_count {}",
                 self.gears.len(),
                 self.gear_count
-            ));
+            );
         }
         if !self.gears.iter().all(|&g| g.is_finite() && g > 0.0)
             || !self.gears.windows(2).all(|w| w[1] < w[0])
         {
-            return Err("vehicle: gears must be positive and fall from first to top".into());
+            bail!("vehicle: gears must be positive and fall from first to top");
         }
         if !matches!(
             self.driven.as_deref(),
             None | Some("front") | Some("rear") | Some("all")
         ) {
-            return Err(format!(
+            bail!(
                 "vehicle: driven must be \"front\", \"rear\" or \"all\", not {:?}",
                 self.driven
-            ));
+            );
         }
         if !(pos(self.final_drive)
             && pos(self.wheel_radius_m)
             && pos(self.cda_m2)
             && pos(self.top_speed_kmh))
         {
-            return Err("vehicle: final_drive, wheel_radius_m, cda_m2 and top_speed_kmh must be positive when given".into());
+            bail!(
+                "vehicle: final_drive, wheel_radius_m, cda_m2 and top_speed_kmh must be positive when given"
+            );
         }
         Ok(())
     }
@@ -849,17 +849,17 @@ pub struct EngineSpec {
 
 impl EngineSpec {
     /// Fill every derived field that the definition left out, and check the rest.
-    pub fn finish(mut self) -> Result<EngineSpec, String> {
+    pub fn finish(mut self) -> anyhow::Result<EngineSpec> {
         let n = self.firing.len();
         if n == 0 {
-            return Err("no cylinders".into());
+            bail!("no cylinders");
         }
+
         let wankel = self.kind == "wankel";
+
         if wankel {
             if !(self.ecc > 0.0 && self.rotor_r > 0.0 && self.rotor_w > 0.0) || n % 3 != 0 {
-                return Err(
-                    "a wankel needs ecc, rotor_r, rotor_w and three chambers per rotor".into(),
-                );
+                bail!("a wankel needs ecc, rotor_r, rotor_w and three chambers per rotor");
             }
             // stand-in piston dimensions of about the same four-stroke-equivalent size, used only
             // by the plumbing rules of thumb below
@@ -873,19 +873,23 @@ impl EngineSpec {
                 self.rod = 0.15;
             }
         } else if !(self.bore > 0.0 && self.stroke > 0.0 && self.rod > 0.0) {
-            return Err("a piston engine needs bore, stroke and rod".into());
+            bail!("a piston engine needs bore, stroke and rod");
         }
+
         if self.bank.is_empty() {
             self.bank = vec![0; n];
         }
+
         if self.slot.is_empty() {
             self.slot = (0..n).collect();
         }
+
         if self.bank.len() != n || self.slot.len() != n {
-            return Err("bank and slot need one entry per cylinder".into());
+            bail!("bank and slot need one entry per cylinder");
         }
+
         if !self.bank_dirs.is_empty() && self.bank.iter().any(|b| *b >= self.bank_dirs.len()) {
-            return Err("a cylinder refers to a bank that bank_dirs does not list".into());
+            bail!("a cylinder refers to a bank that bank_dirs does not list");
         }
         let units = n / if wankel { 3 } else { 1 };
         let bore = self.bore;
@@ -948,29 +952,31 @@ impl EngineSpec {
         fill(&mut self.idle, 850.0);
         fill(&mut self.heat_q, 2.5e6);
         if self.primary_len.len() != units {
-            return Err(format!("primary_len needs {units} entries"));
+            bail!("primary_len needs {units} entries");
         }
         if !self.runner_len_cyl.is_empty() && self.runner_len_cyl.len() != units {
-            return Err(format!("runner_len_cyl needs {units} entries"));
+            bail!("runner_len_cyl needs {units} entries");
         }
         let mut seen = vec![false; units];
         for g in &self.groups {
             for &i in g {
                 if i >= units || seen[i] {
-                    return Err("exhaust groups must list every cylinder exactly once".into());
+                    bail!("exhaust groups must list every cylinder exactly once");
                 }
                 seen[i] = true;
             }
         }
         if seen.iter().any(|s| !s) {
-            return Err("exhaust groups must list every cylinder exactly once".into());
+            bail!("exhaust groups must list every cylinder exactly once");
         }
         if self.cam_high.is_some() && !(self.cam_switch_rpm > 0.0) {
-            return Err("cam_high needs cam_switch_rpm".into());
+            bail!("cam_high needs cam_switch_rpm");
         }
         if self.boost.is_some() {
             if self.itb || self.kind == "two_stroke" || !self.chamber.is_empty() {
-                return Err("boost needs an engine with one throttle and a plenum (not individual throttles, not a two-stroke)".into());
+                bail!(
+                    "boost needs an engine with one throttle and a plenum (not individual throttles, not a two-stroke)"
+                );
             }
             let (disp, redline) = (self.disp(), self.redline);
             self.boost.as_mut().unwrap().finish(disp, redline)?;
@@ -980,10 +986,10 @@ impl EngineSpec {
                 .and_then(|b| b.turbo.as_ref())
                 .map_or(1, |t| t.count);
             if count > 1 && self.groups.len() % count != 0 {
-                return Err(format!(
+                bail!(
                     "{count} parallel turbos need the exhaust groups to split evenly between them ({} groups)",
                     self.groups.len()
-                ));
+                );
             }
         }
         if let Some(v) = &self.vehicle {
@@ -1068,9 +1074,11 @@ impl EngineSpec {
 
 /// Parse a definition (the JSON text of an `engines/defs` file) into a complete spec.
 pub fn parse_preset_to_engine_spec(json: &str) -> anyhow::Result<EngineSpec> {
-    let Ok(parsed_spec) = serde_json::from_str::<EngineSpec>(json) else {
-        bail!("Unable to parse json spec");
-    };
-
-    Ok(parsed_spec)
+    match serde_json::from_str::<EngineSpec>(json) {
+        Ok(parsed) => parsed.finish(),
+        Err(why) => {
+            tracing::error!(%why);
+            bail!(why)
+        }
+    }
 }
