@@ -139,7 +139,7 @@ pub const PID: u16 = 3302;
 const MAX_READ_TIMEOUT: i32 = 1000;
 
 /// Connects to the dualsense controller (other controllers will be added later)
-pub fn connect_device() -> anyhow::Result<HidDevice> {
+pub fn connect_controller_device() -> anyhow::Result<HidDevice> {
     let api = hidapi::HidApi::new()?;
     let device = api.open(VID, PID)?;
     tracing::debug!("{:?}", device.get_product_string());
