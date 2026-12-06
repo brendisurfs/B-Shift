@@ -8,7 +8,10 @@ use rodio::DeviceTrait;
 pub fn play_audio(mut consumer: ringbuf::HeapCons<f32>) -> anyhow::Result<Stream> {
     let host = cpal::default_host();
     let device = host.default_output_device().expect("some device present");
+    tracing::info!("{:?}", device);
+
     let mut config = device.default_output_config()?.config();
+
     config.sample_rate = 48_000;
 
     tracing::debug!(
