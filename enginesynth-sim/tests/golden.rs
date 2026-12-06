@@ -2,7 +2,7 @@
 //! sample unnoticed. The hashes first came from the original `sim` crate; the port has since
 //! diverged from it on purpose, and they were re-recorded at commit b729a7a. Re-record them only for
 //! a change meant to alter the sound, and say why in the commit.
-use enginesynth_sim::{Controls, Engine, EngineConfig, QualityPreset};
+use enginesynth_sim::{Controls, Engine, EngineConfig, QualityPreset, VehiclePreset};
 
 fn fnv(buf: &[f32], acc: &mut u64) {
     for x in buf {
@@ -11,7 +11,7 @@ fn fnv(buf: &[f32], acc: &mut u64) {
 }
 
 /// 3 s in 10 ms blocks: throttle ramp, two upshifts, a downshift, fueling changes, then lift and brake.
-fn scenario(preset: &str, quality: QualityPreset) -> (u64, f64, f32) {
+fn scenario(preset: VehiclePreset, quality: QualityPreset) -> (u64, f64, f32) {
     let mut cfg = EngineConfig::new(preset);
     cfg.quality = quality;
     cfg.start_rpm = 900.0;
@@ -49,16 +49,16 @@ fn scenario(preset: &str, quality: QualityPreset) -> (u64, f64, f32) {
     (acc, e.rpm(), peak)
 }
 
-fn check(preset: &str, q: QualityPreset, hash: u64, rpm: f64) {
+fn check(preset: VehiclePreset, q: QualityPreset, hash: u64, rpm: f64) {
     let (h, r, _) = scenario(preset, q);
-    assert_eq!(h, hash, "{preset} {q:?}: samples changed");
-    assert!((r - rpm).abs() < 1e-3, "{preset} {q:?}: rpm {r} vs {rpm}");
+    assert_eq!(h, hash, "{preset:?} {q:?}: samples changed");
+    assert!((r - rpm).abs() < 1e-3, "{preset:?} {q:?}: rpm {r} vs {rpm}");
 }
 
 #[test]
 fn matches_original_honda_k20a_light() {
     check(
-        "honda_k20a",
+        VehiclePreset::HondaK20A,
         QualityPreset::Light,
         0x2d0b8a2fe8e4c741,
         3930.6432,
@@ -67,7 +67,7 @@ fn matches_original_honda_k20a_light() {
 #[test]
 fn matches_original_turbo_audi_light() {
     check(
-        "audi_rr_20v_turbo",
+        VehiclePreset::AudiRr20VTurbo,
         QualityPreset::Light,
         0xe8633a4781006395,
         1003.0714,
@@ -76,7 +76,7 @@ fn matches_original_turbo_audi_light() {
 #[test]
 fn matches_original_citroen_light() {
     check(
-        "citroen_2cv_602",
+        VehiclePreset::Citroen2Cv602,
         QualityPreset::Light,
         0x043df93e4eb8501d,
         2277.2234,
@@ -85,7 +85,7 @@ fn matches_original_citroen_light() {
 #[test]
 fn matches_original_honda_k20a_heavy() {
     check(
-        "honda_k20a",
+        VehiclePreset::HondaK20A,
         QualityPreset::Heavy,
         0xb864db4836d96c3d,
         3935.0119,

@@ -1,7 +1,9 @@
 //! Behaviour of the public interface. Run with `--release`: the simulation is slow unoptimised.
-use enginesynth_sim::{BlowOff, Controls, Engine, EngineConfig, Error, QualityPreset};
+use enginesynth_sim::{
+    BlowOff, Controls, Engine, EngineConfig, Error, QualityPreset, VehiclePreset,
+};
 
-fn engine(preset: &str) -> Engine {
+fn engine(preset: VehiclePreset) -> Engine {
     Engine::new(EngineConfig::new(preset), Controls::default()).unwrap()
 }
 
@@ -17,36 +19,26 @@ fn run(e: &mut Engine, blocks: usize) -> Vec<f32> {
 }
 
 #[test]
-fn presets_are_listed_with_their_vehicles() {
-    let p = Engine::presets();
-    assert_eq!(p.len(), 86);
-    assert_eq!(p.iter().filter(|x| x.vehicle.is_some()).count(), 59);
-    let k20a = p.iter().find(|x| x.id == "honda_k20a").unwrap();
-    let v = k20a
-        .vehicle
-        .as_ref()
-        .expect("the K20A preset has a vehicle");
-    assert!(v.gear_count >= 5 && v.mass_kg > 500.0);
-    // the gear count a caller reads from the listing is the one the engine shifts through
-    assert_eq!(engine("honda_k20a").gear_count(), v.gear_count);
+fn every_definition_is_a_preset() {
+    // defs/ORDER and the defs folder are checked against each other by build.rs
+    assert_eq!(VehiclePreset::ALL.len(), 86);
+    assert!(engine(VehiclePreset::HondaK20A).gear_count() >= 5);
 }
 
 #[test]
 fn every_preset_renders_finite_audible_sound() {
-    for p in Engine::presets() {
-        let mut e = engine(p.id);
+    for &p in VehiclePreset::ALL {
+        let mut e = engine(p);
         e.set_throttle(0.6);
         let out = run(&mut e, 12);
         assert!(
             out.iter().all(|x| x.is_finite() && x.abs() <= 1.0),
-            "{}: non-finite or clipped sample",
-            p.id
+            "{p:?}: non-finite or clipped sample"
         );
-        assert!(out.iter().any(|x| x.abs() > 1e-4), "{}: silent", p.id);
+        assert!(out.iter().any(|x| x.abs() > 1e-4), "{p:?}: silent");
         assert!(
             e.rpm().is_finite() && e.rpm() > 0.0,
-            "{}: rpm {}",
-            p.id,
+            "{p:?}: rpm {}",
             e.rpm()
         );
     }
@@ -54,14 +46,12 @@ fn every_preset_renders_finite_audible_sound() {
 
 #[test]
 fn bad_config_is_an_error_not_a_panic() {
-    assert_eq!(
-        Engine::new(EngineConfig::new("no_such_engine"), Controls::default()).err(),
-        Some(Error::UnknownPreset("no_such_engine".into()))
-    );
-    let mut c = EngineConfig::new("honda_k20a");
+    // an unknown preset can no longer be expressed: `VehiclePreset` rules it out at compile time
+    let mut c = EngineConfig::new(VehiclePreset::HondaK20A);
     c.start_rpm = f64::NAN;
+    let err = Engine::new(c, Controls::default()).err();
     assert_eq!(
-        Engine::new(c, Controls::default()).err(),
+        err.and_then(|e| e.downcast::<Error>().ok()),
         Some(Error::BadStartRpm)
     );
 }
@@ -69,7 +59,7 @@ fn bad_config_is_an_error_not_a_panic() {
 #[test]
 fn same_seed_same_samples_different_seed_different_samples() {
     let render = |seed| {
-        let mut c = EngineConfig::new("honda_k20a");
+        let mut c = EngineConfig::new(VehiclePreset::HondaK20A);
         c.seed = seed;
         let mut e = Engine::new(c, Controls::default()).unwrap();
         e.set_throttle(0.5);
@@ -81,8 +71,8 @@ fn same_seed_same_samples_different_seed_different_samples() {
 
 #[test]
 fn throttle_raises_engine_speed() {
-    let mut idle = engine("honda_k20a");
-    let mut open = engine("honda_k20a");
+    let mut idle = engine(VehiclePreset::HondaK20A);
+    let mut open = engine(VehiclePreset::HondaK20A);
     open.set_throttle(1.0);
     run(&mut idle, 100);
     run(&mut open, 100);
@@ -97,7 +87,7 @@ fn throttle_raises_engine_speed() {
 #[test]
 fn non_finite_inputs_are_ignored() {
     let play = |poison: bool| {
-        let mut e = engine("audi_rr_20v_turbo");
+        let mut e = engine(VehiclePreset::AudiRr20VTurbo);
         e.set_throttle(0.7);
         if poison {
             e.set_throttle(f64::NAN);
@@ -117,7 +107,7 @@ fn non_finite_inputs_are_ignored() {
 
 #[test]
 fn shifting_is_commanded_by_the_caller_and_never_automatic() {
-    let mut e = engine("honda_k20a");
+    let mut e = engine(VehiclePreset::HondaK20A);
     assert_eq!(e.gear(), 1);
     assert!(!e.shift_to(0), "there is no gear 0");
     assert!(!e.shift_to(e.gear_count() + 1), "past the top gear");
@@ -150,7 +140,7 @@ fn mean_torque(e: &mut Engine, ms: usize) -> f64 {
 
 #[test]
 fn a_shift_cuts_torque() {
-    let mut e = engine("honda_k20a");
+    let mut e = engine(VehiclePreset::HondaK20A);
     e.set_throttle(1.0);
     run(&mut e, 200);
     let before = mean_torque(&mut e, 50);
@@ -174,7 +164,7 @@ fn out_of_range_controls_are_clamped_at_construction() {
             overrun_fuel: overrun,
             ..Default::default()
         };
-        let mut e = Engine::new(EngineConfig::new("yamaha_r1_crossplane"), controls).unwrap();
+        let mut e = Engine::new(EngineConfig::new(VehiclePreset::YamahaR1Crossplane), controls).unwrap();
         e.set_throttle(1.0);
         let mut out = run(&mut e, 150);
         e.set_throttle(0.0);
@@ -194,7 +184,7 @@ fn heavy_liftoff_stays_stable_through_repeated_pulls() {
         overrun_fuel: 1.0,
         ..Default::default()
     };
-    let mut e = Engine::new(EngineConfig::new("yamaha_r1_crossplane"), controls).unwrap();
+    let mut e = Engine::new(EngineConfig::new(VehiclePreset::YamahaR1Crossplane), controls).unwrap();
     // 30 s: alternating 2 s at full throttle and 1 s lifted, into the limiter and back
     for _ in 0..10 {
         e.set_throttle(1.0);
@@ -223,7 +213,7 @@ fn full_throttle_reaches_the_limiter_with_liftoff_on() {
         liftoff_pops: 1.0,
         ..Default::default()
     };
-    let mut e = Engine::new(EngineConfig::new("yamaha_r1_crossplane"), controls).unwrap();
+    let mut e = Engine::new(EngineConfig::new(VehiclePreset::YamahaR1Crossplane), controls).unwrap();
     e.set_throttle(1.0);
     let mut top: f64 = 0.0;
     for _ in 0..700 {
@@ -241,7 +231,7 @@ fn full_throttle_reaches_the_limiter_with_liftoff_on() {
 fn fueling_controls_change_the_sound() {
     // settings made up front, then a pull and a lift-off, so mixture, overrun fuel and pops all have a say
     let drive = |f: fn(&mut Engine)| {
-        let mut e = engine("honda_k20a");
+        let mut e = engine(VehiclePreset::HondaK20A);
         f(&mut e);
         e.set_throttle(1.0);
         let mut out = run(&mut e, 80);
@@ -266,13 +256,13 @@ fn fueling_controls_change_the_sound() {
 
 #[test]
 fn turbo_options_only_apply_to_turbo_engines() {
-    assert!(!engine("honda_k20a").set_blow_off(BlowOff::Vent));
-    assert!(engine("audi_rr_20v_turbo").set_blow_off(BlowOff::Recirculate));
+    assert!(!engine(VehiclePreset::HondaK20A).set_blow_off(BlowOff::Vent));
+    assert!(engine(VehiclePreset::AudiRr20VTurbo).set_blow_off(BlowOff::Recirculate));
 }
 
 #[test]
 fn heavy_quality_runs_at_the_same_output_rate() {
-    let mut c = EngineConfig::new("honda_k20a");
+    let mut c = EngineConfig::new(VehiclePreset::HondaK20A);
     c.quality = QualityPreset::Heavy;
     let mut e = Engine::new(c, Controls::default()).unwrap();
     e.set_throttle(0.5);
@@ -283,7 +273,7 @@ fn heavy_quality_runs_at_the_same_output_rate() {
 
 #[test]
 fn odd_trailing_sample_is_left_alone() {
-    let mut e = engine("honda_k20a");
+    let mut e = engine(VehiclePreset::HondaK20A);
     let mut buf = [7.0f32; 5];
     e.render(&mut buf);
     assert_eq!(buf[4], 7.0);
