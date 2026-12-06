@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use bshift_core::controller::{
+use bshift_core::controller::dualsense::{
     DualSenseController, EventLoopConfig,
     ShiftAction::{self},
     connect_controller_device, run_controller_event_loop,
@@ -30,7 +30,7 @@ fn main() -> anyhow::Result<()> {
     info!("Starting engine");
 
     let config = EngineConfig {
-        preset: VehiclePreset::Lamborghini52V10,
+        preset: VehiclePreset::Flat8,
         quality: QualityPreset::Light,
         ..Default::default()
     };
@@ -94,6 +94,8 @@ fn main() -> anyhow::Result<()> {
                 debug!("Received brake: {val}");
                 eng.set_brake((val as f64 / 255.0).clamp(0.0, 1.0));
             }
+
+            tracing::debug!("RPM: {}", eng.rpm());
         }
     });
 
