@@ -9,7 +9,7 @@
 //! Writes `<out>/<preset>.wav` (48 kHz stereo float) to listen to, and `<out>/<preset>.csv` with one
 //! row per 100 ms: engine state, simulation health counters, and the output's level in four bands.
 //! Prints a summary per phase of the script.
-use enginesynth_sim::{Controls, Engine, EngineConfig, QualityPreset, SAMPLE_RATE};
+use enginesynth_sim::{Controls, Engine, EngineConfig, QualityPreset, SAMPLE_RATE, VehiclePreset};
 use std::io::Write;
 
 /// One phase of the scripted run.
@@ -189,10 +189,10 @@ struct PhaseSummary {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
-    let preset = args.next().unwrap_or_else(|| "yamaha_r1_crossplane".into());
+    let args = std::env::args().skip(1);
+    let preset = VehiclePreset::YamahaR1Crossplane;
     let mut controls = Controls::default();
-    let mut config = EngineConfig::new(&preset);
+    let mut config = EngineConfig::new(preset);
     let mut out_dir = std::path::PathBuf::from("target/diag");
     for kv in args {
         let (k, v) = kv
@@ -213,7 +213,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     std::fs::create_dir_all(&out_dir)?;
     let tag = format!(
-        "{preset}_lo{}_ov{}{}",
+        "{preset:?}_lo{}_ov{}{}",
         controls.liftoff_pops,
         controls.overrun_fuel,
         if config.quality == QualityPreset::Heavy {
@@ -223,7 +223,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     );
     println!(
-        "{preset}: liftoff={} overrun={} mixture={} quality={:?}",
+        "{preset:?}: liftoff={} overrun={} mixture={} quality={:?}",
         controls.liftoff_pops, controls.overrun_fuel, controls.mixture, config.quality
     );
 
