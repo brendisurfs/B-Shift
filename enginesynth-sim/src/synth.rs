@@ -80,7 +80,7 @@ pub struct EngineConfig {
 impl Default for EngineConfig {
     fn default() -> Self {
         EngineConfig {
-            preset: VehiclePreset::yamahaR1Crossplane,
+            preset: VehiclePreset::YamahaR1Crossplane,
             quality: QualityPreset::default(),
             seed: DEFAULT_SEED,
             start_rpm: 0.0,
@@ -91,7 +91,7 @@ impl Default for EngineConfig {
 impl EngineConfig {
     pub fn new(preset: VehiclePreset) -> Self {
         EngineConfig {
-            preset: preset.into(),
+            preset,
             seed: DEFAULT_SEED,
             start_rpm: 0.0,
             ..Default::default()
@@ -229,7 +229,9 @@ impl Engine {
             bail!(Error::BadStartRpm);
         }
 
-        let spec = parse_preset_to_engine_spec(cfg.preset.json())?;
+        let spec =
+            parse_preset_to_engine_spec(cfg.preset.json()).expect("preset needs to parse to run");
+
         let quality = crate::quality(cfg.quality.name());
         let k = (quality.rate / SAMPLE_RATE as f64).round() as usize;
         let mut engine = Engine {
