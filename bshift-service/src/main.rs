@@ -30,7 +30,7 @@ fn main() -> anyhow::Result<()> {
     info!("Starting engine");
 
     let config = EngineConfig {
-        preset: VehiclePreset::LamborghiniL539V12,
+        preset: VehiclePreset::Lamborghini52V10,
         quality: QualityPreset::Light,
         ..Default::default()
     };
