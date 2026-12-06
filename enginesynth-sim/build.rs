@@ -51,7 +51,7 @@ fn main() {
 
         out.push_str(&format!(
             "    {} => {:?},\n",
-            ccase!(camel, id),
+            ccase!(pascal, id),
             p.display().to_string()
         ));
     }
