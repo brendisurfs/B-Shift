@@ -12,9 +12,34 @@ mod wave;
 use engine::Quality;
 
 pub use synth::{
-    BlowOff, Controls, DEFAULT_SEED, Diagnostics, Engine, EngineConfig, Error, MIXTURE_MAX, MIXTURE_MIN,
-    PresetInfo, QualityPreset, RevLimiter, SAMPLE_RATE, VehicleInfo,
+    BlowOff, Controls, DEFAULT_SEED, Diagnostics, Engine, EngineConfig, Error, MIXTURE_MAX,
+    MIXTURE_MIN, PresetInfo, QualityPreset, RevLimiter, SAMPLE_RATE, VehicleInfo,
 };
+
+// WHY ARE MACROS SO HARD
+macro_rules! define_presets {
+      ($($id:ident => $path:literal),* $(,)?) => {
+          #[allow(non_camel_case_types)]
+          #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+          pub enum VehiclePreset { $($id),* }
+
+          impl VehiclePreset {
+              pub const ALL: &'static [Self] = &[$(Self::$id),*];
+
+              /// retrieves the id as a string
+              pub const fn id(self) -> &'static str {
+                  match self { $(Self::$id => stringify!($id)),* }
+              }
+
+              /// retrievees the json config file for this preset
+              pub const fn json(self) -> &'static str {
+                  match self { $(Self::$id => include_str!($path)),* }
+              }
+          }
+      };
+  }
+
+include!(concat!(env!("OUT_DIR"), "/presets.rs"));
 
 pub fn quality(name: &str) -> Quality {
     // Experiments, off unless asked for:

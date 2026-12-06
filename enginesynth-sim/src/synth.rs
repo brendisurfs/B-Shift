@@ -4,9 +4,12 @@
 //! shift (the torque cut while the gearbox changes). Every setter takes effect on the next
 //! [`Engine::render`] call.
 
+use anyhow::bail;
+
+use crate::VehiclePreset;
 use crate::audio::Decim;
 use crate::engine::{Drive, Limiter, Mode, System};
-use crate::spec::{self, EngineSpec};
+use crate::spec::{EngineSpec, parse_preset_to_engine_spec};
 use std::f64::consts::PI;
 use std::fmt;
 
@@ -67,7 +70,7 @@ impl QualityPreset {
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
     /// preset id, one of [`Engine::presets`]
-    pub preset: String,
+    pub preset: VehiclePreset,
     pub quality: QualityPreset,
     pub seed: u64,
     /// starting engine speed, rpm. Zero or less: the engine starts from its resting speed.
@@ -77,7 +80,7 @@ pub struct EngineConfig {
 impl Default for EngineConfig {
     fn default() -> Self {
         EngineConfig {
-            preset: "ducati_1098_testastretta".into(),
+            preset: VehiclePreset::yamahaR1Crossplane,
             quality: QualityPreset::default(),
             seed: DEFAULT_SEED,
             start_rpm: 0.0,
@@ -86,7 +89,7 @@ impl Default for EngineConfig {
 }
 
 impl EngineConfig {
-    pub fn new(preset: impl Into<String>) -> Self {
+    pub fn new(preset: VehiclePreset) -> Self {
         EngineConfig {
             preset: preset.into(),
             seed: DEFAULT_SEED,
@@ -221,38 +224,12 @@ pub struct Diagnostics {
 }
 
 impl Engine {
-    /// Every engine/vehicle preset, in the library's order (singles first, then by size).
-    pub fn presets() -> Vec<PresetInfo> {
-        spec::names()
-            .into_iter()
-            .filter_map(|id| {
-                let s = spec::preset(id).ok()?;
-                let vehicle = s.vehicle.as_ref().map(|v| {
-                    let d = Drive::for_engine(&s, 0, 0.0);
-                    VehicleInfo {
-                        name: v.name.clone(),
-                        kind: v.kind.clone(),
-                        mass_kg: d.mass,
-                        gear_count: d.gears.len(),
-                    }
-                });
-                Some(PresetInfo {
-                    id,
-                    label: s.label.clone(),
-                    cylinders: s.n(),
-                    idle_rpm: s.idle,
-                    redline_rpm: s.redline,
-                    vehicle,
-                })
-            })
-            .collect()
-    }
-
-    pub fn new(cfg: EngineConfig, controls: Controls) -> Result<Engine, Error> {
+    pub fn new(cfg: EngineConfig, controls: Controls) -> anyhow::Result<Engine> {
         if !cfg.start_rpm.is_finite() {
-            return Err(Error::BadStartRpm);
+            bail!(Error::BadStartRpm);
         }
-        let spec = spec::preset(&cfg.preset)?;
+
+        let spec = parse_preset_to_engine_spec(cfg.preset.json())?;
         let quality = crate::quality(cfg.quality.name());
         let k = (quality.rate / SAMPLE_RATE as f64).round() as usize;
         let mut engine = Engine {
