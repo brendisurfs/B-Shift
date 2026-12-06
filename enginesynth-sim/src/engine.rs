@@ -1004,18 +1004,6 @@ impl System {
                 if let Some(c) = &b.intercooler {
                     let ii = vols.len();
                     vols.push(Volume::new(&format!("ic_in{tg}"), 0.4 * c.vol, T_ATM));
-
-                    // pub(crate) struct PipeConfig<'a> {
-                    //     pub(crate) name: &'a str,
-                    //     pub(crate) kind: &'a str,
-                    //     pub(crate) secs: &'a [Sec],
-                    //     pub(crate) dx_target: f64,
-                    //     pub(crate) left: End,
-                    //     pub(crate) right: End,
-                    //     pub(crate) t_init: f64,
-                    //     pub(crate) t_wall: f64,
-                    // }
-                    // impl<'a> Pipe {
                     let cfg = PipeConfig {
                         name: &format!("charge1{tg}"),
                         kind: "charge",
@@ -1046,16 +1034,16 @@ impl System {
                 } else {
                     "charge1"
                 };
-                pipes.push(Pipe::new(
-                    &format!("{name}{}", tag(k)),
-                    "charge",
-                    &[sec(cp1[0], cp1[1], cp1[1], fi)],
-                    q.dx("runner"),
-                    End::Volume(s.2),
-                    End::Volume(ti),
-                    T_ATM,
-                    310.0,
-                ));
+                pipes.push(Pipe::new(PipeConfig {
+                    name: &format!("{name}{}", tag(k)),
+                    kind: "charge",
+                    secs: &[sec(cp1[0], cp1[1], cp1[1], fi)],
+                    dx_target: q.dx("runner"),
+                    left: End::Volume(s.2),
+                    right: End::Volume(ti),
+                    t_init: T_ATM,
+                    t_wall: 310.0,
+                }));
             }
             let pl = vols.len();
             vols.push(Volume::new("plenum", spec.plenum_vol, T_ATM));
@@ -1073,16 +1061,16 @@ impl System {
                 let tg = tag(k);
                 let bv = vols.len();
                 vols.push(Volume::new(&format!("bov{tg}"), 2.0e-5, T_ATM));
-                pipes.push(Pipe::new(
-                    &format!("bov_vent{tg}"),
-                    "bov",
-                    &[sec(0.06, t.bov_d, t.bov_d, fi)],
-                    q.dx("snorkel"),
-                    End::Volume(bv),
-                    End::Ambient,
-                    T_ATM,
-                    T_ATM,
-                ));
+                pipes.push(Pipe::new(PipeConfig {
+                    name: &format!("bov_vent{tg}"),
+                    kind: "bov",
+                    secs: &[sec(0.06, t.bov_d, t.bov_d, fi)],
+                    dx_target: q.dx("snorkel"),
+                    left: End::Volume(bv),
+                    right: End::Ambient,
+                    t_init: T_ATM,
+                    t_wall: T_ATM,
+                }));
                 let mut sr = src(
                     SrcKind::PipeRight(pipes.len() - 1),
                     1,
@@ -1108,16 +1096,16 @@ impl System {
             }
             for i in 0..nu {
                 let (rl, rend) = runner_end(&mut vols, &mut in_port, i);
-                let mut p = Pipe::new(
-                    &format!("runner{}", i + 1),
-                    "runner",
-                    &[sec(rl, spec.runner_d, spec.runner_d, fi)],
-                    q.dx("runner"),
-                    End::Volume(pl),
-                    rend,
-                    T_ATM,
-                    310.0,
-                );
+                let mut p = Pipe::new(PipeConfig {
+                    name: &format!("runner{}", i + 1),
+                    kind: "runner",
+                    secs: &[sec(rl, spec.runner_d, spec.runner_d, fi)],
+                    dx_target: q.dx("runner"),
+                    left: End::Volume(pl),
+                    right: rend,
+                    t_init: T_ATM,
+                    t_wall: 310.0,
+                });
                 p.cyl = i as i32;
                 in_pipe[i] = pipes.len();
                 pipes.push(p);
@@ -1131,16 +1119,16 @@ impl System {
             // The bypass valve returns gas from the blower outlet to its inlet while the manifold is under vacuum.
             let airbox = vols.len();
             vols.push(Volume::new("airbox", spec.airbox_vol, T_ATM));
-            pipes.push(Pipe::new(
-                "snorkel",
-                "snorkel",
-                &[sec(spec.snorkel_len, spec.snorkel_d, spec.snorkel_d, fi)],
-                q.dx("snorkel"),
-                End::Ambient,
-                End::Volume(airbox),
-                T_ATM,
-                T_ATM,
-            ));
+            pipes.push(Pipe::new(PipeConfig {
+                name: "snorkel",
+                kind: "snorkel",
+                secs: &[sec(spec.snorkel_len, spec.snorkel_d, spec.snorkel_d, fi)],
+                dx_target: q.dx("snorkel"),
+                left: End::Ambient,
+                right: End::Volume(airbox),
+                t_init: T_ATM,
+                t_wall: T_ATM,
+            }));
             sources.push(src(SrcKind::PipeLeft(pipes.len() - 1), 1, 0.5, 1.0));
             let a_thr = PI / 4.0 * spec.throttle_d * spec.throttle_d;
             let ic_spec = b.intercooler.as_ref();
@@ -1184,16 +1172,16 @@ impl System {
                         PI / 4.0 * b.charge_d * b.charge_d * PORT_LEN,
                         T_ATM,
                     ));
-                    pipes.push(Pipe::new(
-                        "charge",
-                        "charge",
-                        &[sec(b.charge_len, b.charge_d, b.charge_d, fi)],
-                        q.dx("runner"),
-                        End::Volume(up),
-                        End::Volume(tv),
-                        T_ATM,
-                        320.0,
-                    ));
+                    pipes.push(Pipe::new(PipeConfig {
+                        name: "charge",
+                        kind: "charge",
+                        secs: &[sec(b.charge_len, b.charge_d, b.charge_d, fi)],
+                        dx_target: q.dx("runner"),
+                        left: End::Volume(up),
+                        right: End::Volume(tv),
+                        t_init: T_ATM,
+                        t_wall: 320.0,
+                    }));
                     up = tv;
                 }
                 let pl = vols.len();
@@ -1251,16 +1239,16 @@ impl System {
             machines.push(bl);
             for i in 0..nu {
                 let (rl, rend) = runner_end(&mut vols, &mut in_port, i);
-                let mut p = Pipe::new(
-                    &format!("runner{}", i + 1),
-                    "runner",
-                    &[sec(rl, spec.runner_d, spec.runner_d, fi)],
-                    q.dx("runner"),
-                    End::Volume(pl),
-                    rend,
-                    T_ATM,
-                    310.0,
-                );
+                let mut p = Pipe::new(PipeConfig {
+                    name: &format!("runner{}", i + 1),
+                    kind: "runner",
+                    secs: &[sec(rl, spec.runner_d, spec.runner_d, fi)],
+                    dx_target: q.dx("runner"),
+                    left: End::Volume(pl),
+                    right: rend,
+                    t_init: T_ATM,
+                    t_wall: 310.0,
+                });
                 p.cyl = i as i32;
                 in_pipe[i] = pipes.len();
                 pipes.push(p);
@@ -1283,16 +1271,16 @@ impl System {
                 });
                 sources.push(src(SrcKind::Orifice(orifs.len() - 1), 1, 0.5, 1.0));
                 let (rl, rend) = runner_end(&mut vols, &mut in_port, i);
-                let mut p = Pipe::new(
-                    &format!("runner{}", i + 1),
-                    "runner",
-                    &[sec(rl, spec.runner_d * 1.15, spec.runner_d, fi)],
-                    q.dx("runner"),
-                    End::Volume(vi),
-                    rend,
-                    T_ATM,
-                    310.0,
-                );
+                let mut p = Pipe::new(PipeConfig {
+                    name: &format!("runner{}", i + 1),
+                    kind: "runner",
+                    secs: &[sec(rl, spec.runner_d * 1.15, spec.runner_d, fi)],
+                    dx_target: q.dx("runner"),
+                    left: End::Volume(vi),
+                    right: rend,
+                    t_init: T_ATM,
+                    t_wall: 310.0,
+                });
                 p.cyl = i as i32;
                 in_pipe[i] = pipes.len();
                 pipes.push(p);
@@ -1303,16 +1291,16 @@ impl System {
             let pl = vols.len();
             vols.push(Volume::new("plenum", spec.plenum_vol, T_ATM));
             plenum = Some(pl);
-            pipes.push(Pipe::new(
-                "snorkel",
-                "snorkel",
-                &[sec(spec.snorkel_len, spec.snorkel_d, spec.snorkel_d, fi)],
-                q.dx("snorkel"),
-                End::Ambient,
-                End::Volume(airbox),
-                T_ATM,
-                T_ATM,
-            ));
+            pipes.push(Pipe::new(PipeConfig {
+                name: "snorkel",
+                kind: "snorkel",
+                secs: &[sec(spec.snorkel_len, spec.snorkel_d, spec.snorkel_d, fi)],
+                dx_target: q.dx("snorkel"),
+                left: End::Ambient,
+                right: End::Volume(airbox),
+                t_init: T_ATM,
+                t_wall: T_ATM,
+            }));
             sources.push(src(SrcKind::PipeLeft(pipes.len() - 1), 1, 0.5, 1.0));
             orifs.push(Orifice {
                 a: VRef::Vol(airbox),
@@ -1323,16 +1311,16 @@ impl System {
             });
             for i in 0..nu {
                 let (rl, rend) = runner_end(&mut vols, &mut in_port, i);
-                let mut p = Pipe::new(
-                    &format!("runner{}", i + 1),
-                    "runner",
-                    &[sec(rl, spec.runner_d, spec.runner_d, fi)],
-                    q.dx("runner"),
-                    End::Volume(pl),
-                    rend,
-                    T_ATM,
-                    310.0,
-                );
+                let mut p = Pipe::new(PipeConfig {
+                    name: &format!("runner{}", i + 1),
+                    kind: "runner",
+                    secs: &[sec(rl, spec.runner_d, spec.runner_d, fi)],
+                    dx_target: q.dx("runner"),
+                    left: End::Volume(pl),
+                    right: rend,
+                    t_init: T_ATM,
+                    t_wall: 310.0,
+                });
                 p.cyl = i as i32;
                 in_pipe[i] = pipes.len();
                 pipes.push(p);
@@ -1351,16 +1339,16 @@ impl System {
                     .iter()
                     .map(|c| sec(c[0], c[1], c[2], fe))
                     .collect();
-                let mut p = Pipe::new(
-                    &format!("primary{}", i + 1),
-                    "primary",
-                    &secs,
-                    q.dx("primary"),
-                    End::Closed,
-                    End::Ambient,
-                    700.0,
-                    680.0,
-                );
+                let mut p = Pipe::new(PipeConfig {
+                    name: &format!("primary{}", i + 1),
+                    kind: "primary",
+                    secs: &secs,
+                    dx_target: q.dx("primary"),
+                    left: End::Closed,
+                    right: End::Ambient,
+                    t_init: 700.0,
+                    t_wall: 680.0,
+                });
                 p.cyl = i as i32;
                 p.group = i as i32;
                 ex_pipe[i] = pipes.len();
@@ -1384,16 +1372,16 @@ impl System {
             ));
             collectors.push(cv);
             for &i in grp {
-                let mut p = Pipe::new(
-                    &format!("primary{}", i + 1),
-                    "primary",
-                    &[sec(spec.primary_len[i], spec.primary_d, spec.primary_d, fe)],
-                    q.dx("primary"),
-                    End::Closed,
-                    End::Volume(cv),
-                    800.0,
-                    800.0,
-                );
+                let mut p = Pipe::new(PipeConfig {
+                    name: &format!("primary{}", i + 1),
+                    kind: "primary",
+                    secs: &[sec(spec.primary_len[i], spec.primary_d, spec.primary_d, fe)],
+                    dx_target: q.dx("primary"),
+                    left: End::Closed,
+                    right: End::Volume(cv),
+                    t_init: 800.0,
+                    t_wall: 800.0,
+                });
                 p.cyl = i as i32;
                 p.group = g as i32;
                 ex_pipe[i] = pipes.len();
@@ -1453,21 +1441,21 @@ impl System {
                         800.0,
                     ));
                     for &g in &grs {
-                        let mut p = Pipe::new(
-                            &format!("secondary{}", g + 1),
-                            "secondary",
-                            &[sec(
+                        let mut p = Pipe::new(PipeConfig {
+                            name: &format!("secondary{}", g + 1),
+                            kind: "secondary",
+                            secs: &[sec(
                                 spec.secondary_len,
                                 spec.secondary_d,
                                 spec.secondary_d,
                                 fe,
                             )],
-                            q.dx("secondary"),
-                            End::Volume(collectors[g]),
-                            End::Volume(mv),
-                            800.0,
-                            750.0,
-                        );
+                            dx_target: q.dx("secondary"),
+                            left: End::Volume(collectors[g]),
+                            right: End::Volume(mv),
+                            t_init: 800.0,
+                            t_wall: 750.0,
+                        });
                         p.group = g as i32;
                         pipes.push(p);
                     }
@@ -1479,16 +1467,16 @@ impl System {
                     t.turbine_out_vol,
                     700.0,
                 ));
-                let mut p = Pipe::new(
-                    &format!("outlet{}", k + 1),
-                    "outlet",
-                    &outlet_secs(spec.mid_len, spec.mid_d),
-                    q.dx("outlet"),
-                    End::Volume(y),
-                    End::Ambient,
-                    600.0,
-                    560.0,
-                );
+                let mut p = Pipe::new(PipeConfig {
+                    name: &format!("outlet{}", k + 1),
+                    kind: "outlet",
+                    secs: &outlet_secs(spec.mid_len, spec.mid_d),
+                    dx_target: q.dx("outlet"),
+                    left: End::Volume(y),
+                    right: End::Ambient,
+                    t_init: 600.0,
+                    t_wall: 560.0,
+                });
                 p.group = k as i32;
                 pipes.push(p);
                 sources.push(src(
@@ -1577,16 +1565,16 @@ impl System {
             // no shared exhaust
         } else if spec.merge == "none" {
             for g in 0..ng {
-                let mut p = Pipe::new(
-                    &format!("outlet{}", g + 1),
-                    "outlet",
-                    &outlet_secs(spec.secondary_len, spec.secondary_d),
-                    q.dx("outlet"),
-                    End::Volume(collectors[g]),
-                    End::Ambient,
-                    600.0,
-                    560.0,
-                );
+                let mut p = Pipe::new(PipeConfig {
+                    name: &format!("outlet{}", g + 1),
+                    kind: "outlet",
+                    secs: &outlet_secs(spec.secondary_len, spec.secondary_d),
+                    dx_target: q.dx("outlet"),
+                    left: End::Volume(collectors[g]),
+                    right: End::Ambient,
+                    t_init: 600.0,
+                    t_wall: 560.0,
+                });
                 p.group = g as i32;
                 pipes.push(p);
                 let pan = if ng == 1 {
@@ -1600,36 +1588,36 @@ impl System {
             let mv = vols.len();
             vols.push(Volume::new("merge", spec.collector_vol * 2.0, 700.0));
             for g in 0..ng {
-                let mut p = Pipe::new(
-                    &format!("secondary{}", g + 1),
-                    "secondary",
-                    &[sec(
+                let mut p = Pipe::new(PipeConfig {
+                    name: &format!("secondary{}", g + 1),
+                    kind: "secondary",
+                    secs: &[sec(
                         spec.secondary_len,
                         spec.secondary_d,
                         spec.secondary_d,
                         fe,
                     )],
-                    q.dx("secondary"),
-                    End::Volume(collectors[g]),
-                    End::Volume(mv),
-                    700.0,
-                    680.0,
-                );
+                    dx_target: q.dx("secondary"),
+                    left: End::Volume(collectors[g]),
+                    right: End::Volume(mv),
+                    t_init: 700.0,
+                    t_wall: 680.0,
+                });
                 p.group = g as i32;
                 pipes.push(p);
             }
             let nout = if spec.merge == "x" { 2 } else { 1 };
             for o in 0..nout {
-                let mut p = Pipe::new(
-                    &format!("outlet{}", o + 1),
-                    "outlet",
-                    &outlet_secs(spec.mid_len, spec.mid_d),
-                    q.dx("outlet"),
-                    End::Volume(mv),
-                    End::Ambient,
-                    600.0,
-                    560.0,
-                );
+                let mut p = Pipe::new(PipeConfig {
+                    name: &format!("outlet{}", o + 1),
+                    kind: "outlet",
+                    secs: &outlet_secs(spec.mid_len, spec.mid_d),
+                    dx_target: q.dx("outlet"),
+                    left: End::Volume(mv),
+                    right: End::Ambient,
+                    t_init: 600.0,
+                    t_wall: 560.0,
+                });
                 p.group = o as i32;
                 pipes.push(p);
                 let pan = if nout == 1 {

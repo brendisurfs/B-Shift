@@ -237,8 +237,9 @@ pub(crate) struct PipeConfig<'a> {
     pub(crate) t_init: f64,
     pub(crate) t_wall: f64,
 }
-impl<'a> Pipe {
-    pub fn new(config: PipeConfig) -> Self {
+
+impl Pipe {
+    pub fn new(config: PipeConfig<'_>) -> Self {
         let PipeConfig {
             name,
             kind,
