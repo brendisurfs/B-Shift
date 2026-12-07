@@ -83,7 +83,10 @@ struct Kirch {
 
 impl Kirch {
     fn new(dt: f64, init: f64) -> Self {
-        let mut k = Kirch { lp: [init; KH_N], ..Default::default() };
+        let mut k = Kirch {
+            lp: [init; KH_N],
+            ..Default::default()
+        };
         for i in 0..KH_N {
             let p_ideal = 2.0 * std::f64::consts::PI * 20.0 * 4f64.powi(i as i32);
             k.w[i] = p_ideal.sqrt() * 4f64.ln() / std::f64::consts::PI / 0.91;
@@ -136,7 +139,14 @@ impl Lp2 {
         let b0 = k * k * n;
         let a1 = 2.0 * (k * k - 1.0) * n;
         let a2 = (1.0 - std::f64::consts::SQRT_2 * k + k * k) * n;
-        let mut f = Lp2 { b0, b1: 2.0 * b0, a1, a2, z1: 0.0, z2: 0.0 };
+        let mut f = Lp2 {
+            b0,
+            b1: 2.0 * b0,
+            a1,
+            a2,
+            z1: 0.0,
+            z2: 0.0,
+        };
         // start settled at `init`
         f.z1 = init * (1.0 - b0);
         f.z2 = init * (b0 - a2);
@@ -161,7 +171,13 @@ struct Line {
 
 impl Line {
     fn new(init: f64) -> Self {
-        Line { val: vec![init; CAP], arr: vec![0.0; CAP], w: 0, r: 0, init }
+        Line {
+            val: vec![init; CAP],
+            arr: vec![0.0; CAP],
+            w: 0,
+            r: 0,
+            init,
+        }
     }
     /// Add a sample emitted now (time `now`) that would arrive at `arr`.
     /// If it would overtake earlier samples, their arrival times are pooled to the mean
@@ -210,7 +226,11 @@ impl Line {
     fn read(&mut self, t: f64) -> f64 {
         let m = CAP - 1;
         if self.w == 0 || self.arr[self.r & m] > t {
-            return if self.r == 0 { self.init } else { self.val[self.r & m] };
+            return if self.r == 0 {
+                self.init
+            } else {
+                self.val[self.r & m]
+            };
         }
         while self.r + 1 < self.w && self.arr[(self.r + 1) & m] <= t {
             self.r += 1;
@@ -233,7 +253,11 @@ impl Line {
     fn read_avg(&mut self, t0: f64, t1: f64) -> f64 {
         let m = CAP - 1;
         if self.w == 0 || self.arr[self.r & m] >= t1 {
-            return if self.r == 0 { self.init } else { self.val[self.r & m] };
+            return if self.r == 0 {
+                self.init
+            } else {
+                self.val[self.r & m]
+            };
         }
         while self.r + 1 < self.w && self.arr[(self.r + 1) & m] <= t0 {
             self.r += 1;
@@ -339,7 +363,11 @@ fn interior(inv: f64, a_ref: f64) -> Prim {
     // a state at rest on the arriving characteristic, at the pipe's entropy
     let a = a_ref * inv;
     let p = P_ATM * pow_2g_gm1(inv);
-    Prim { rho: GAMMA * p / (a * a), u: 0.0, p }
+    Prim {
+        rho: GAMMA * p / (a * a),
+        u: 0.0,
+        p,
+    }
 }
 
 #[inline]
@@ -357,7 +385,42 @@ impl WavePipe {
         let mut segs = Vec::new();
         let mut x0 = 0.0;
         let mut add = |len: f64, d: f64, fric: f64, zeta: f64, x0: &mut f64| {
-            segs.push(Seg { len, area: std::f64::consts::FRAC_PI_4 * d * d, dia: d, fric, zeta, absorb_hz: if fric >= 0.1 { absorb_hz() } else { WALL_LOSS_HZ }, absorb: if fric >= 0.1 { absorb_frac() } else { 1.0 - (-wall_loss() * len / (0.5 * d)).exp() }, al: 0.0, al_dt: f64::NAN, lp_r: 1.0, lp_l: 1.0, tl_r: Lp2::default(), tl_l: Lp2::default(), tl_delay: 0.0, bl_r: 1.0, bl_l: 1.0, kh_r: Kirch::default(), kh_l: Kirch::default(), kh_a: 0.0, x0: *x0, right: Line::new(1.0), left: Line::new(1.0), lam_in: 1.0, bet_in: 1.0, lam_out: 1.0, bet_out: 1.0 });
+            segs.push(Seg {
+                len,
+                area: std::f64::consts::FRAC_PI_4 * d * d,
+                dia: d,
+                fric,
+                zeta,
+                absorb_hz: if fric >= 0.1 {
+                    absorb_hz()
+                } else {
+                    WALL_LOSS_HZ
+                },
+                absorb: if fric >= 0.1 {
+                    absorb_frac()
+                } else {
+                    1.0 - (-wall_loss() * len / (0.5 * d)).exp()
+                },
+                al: 0.0,
+                al_dt: f64::NAN,
+                lp_r: 1.0,
+                lp_l: 1.0,
+                tl_r: Lp2::default(),
+                tl_l: Lp2::default(),
+                tl_delay: 0.0,
+                bl_r: 1.0,
+                bl_l: 1.0,
+                kh_r: Kirch::default(),
+                kh_l: Kirch::default(),
+                kh_a: 0.0,
+                x0: *x0,
+                right: Line::new(1.0),
+                left: Line::new(1.0),
+                lam_in: 1.0,
+                bet_in: 1.0,
+                lam_out: 1.0,
+                bet_out: 1.0,
+            });
             *x0 += len;
         };
         for s in secs {
@@ -366,17 +429,48 @@ impl WavePipe {
             for j in 0..parts {
                 let f = (j as f64 + 0.5) / parts as f64;
                 // a section flagged as a muffler (high wall friction) gets the exit restriction
-                let zeta = if j == parts - 1 && s.fric >= 0.1 { muffler_zeta } else { 0.0 };
-                add(s.len / parts as f64, s.d0 + (s.d1 - s.d0) * f, s.fric, zeta, &mut x0);
+                let zeta = if j == parts - 1 && s.fric >= 0.1 {
+                    muffler_zeta
+                } else {
+                    0.0
+                };
+                add(
+                    s.len / parts as f64,
+                    s.d0 + (s.d1 - s.d0) * f,
+                    s.fric,
+                    zeta,
+                    &mut x0,
+                );
             }
         }
         let volume = segs.iter().map(|s| s.len * s.area).sum();
         let ns = segs.len();
-        WavePipe { segs, time: 0.0, t_ref: t_init, t_wall, volume, len: x0, lam_new: vec![0.0; ns], bet_new: vec![0.0; ns], tl_dt: 0.0, treble_hz: treble_hz(), band_limit: band_limit(), kirchhoff: kirchhoff_on(), kh_t: 0.0 }
+        WavePipe {
+            segs,
+            time: 0.0,
+            t_ref: t_init,
+            t_wall,
+            volume,
+            len: x0,
+            lam_new: vec![0.0; ns],
+            bet_new: vec![0.0; ns],
+            tl_dt: 0.0,
+            treble_hz: treble_hz(),
+            band_limit: band_limit(),
+            kirchhoff: kirchhoff_on(),
+            kh_t: 0.0,
+        }
     }
 
     /// One time step. Returns the end fluxes (left, right) and the end states (left, right).
-    pub fn step(&mut self, dt: f64, bl: Bc, br: Bc, rad_l: &mut Rad, rad_r: &mut Rad) -> (EndFlux, EndFlux, Prim, Prim) {
+    pub fn step(
+        &mut self,
+        dt: f64,
+        bl: Bc,
+        br: Bc,
+        rad_l: &mut Rad,
+        rad_r: &mut Rad,
+    ) -> (EndFlux, EndFlux, Prim, Prim) {
         self.time += dt;
         let t = self.time;
         let a_ref = (GAMMA * R_GAS * self.t_ref).sqrt();
@@ -387,12 +481,20 @@ impl WavePipe {
             for s in self.segs.iter_mut() {
                 // cutoff such that the loss in nepers grows with the length crossed; capped below
                 // Nyquist (only very short pieces get there, where the loss is negligible anyway)
-                let fc = if on { (self.treble_hz * s.len.powf(-0.25)).min(0.4 / dt) } else { 0.4 / dt };
+                let fc = if on {
+                    (self.treble_hz * s.len.powf(-0.25)).min(0.4 / dt)
+                } else {
+                    0.4 / dt
+                };
                 s.tl_r = Lp2::new(fc, dt, s.lam_out);
                 s.tl_l = Lp2::new(fc, dt, s.bet_out);
                 // a Butterworth pair delays low frequencies by sqrt(2) / (2 pi fc); read that much
                 // earlier so the pipe keeps its length
-                s.tl_delay = if on { std::f64::consts::SQRT_2 / (2.0 * std::f64::consts::PI * fc) } else { 0.0 };
+                s.tl_delay = if on {
+                    std::f64::consts::SQRT_2 / (2.0 * std::f64::consts::PI * fc)
+                } else {
+                    0.0
+                };
                 s.kh_r = Kirch::new(dt, s.lam_out);
                 s.kh_l = Kirch::new(dt, s.bet_out);
                 if self.kirchhoff && s.fric < 0.1 {
@@ -416,7 +518,10 @@ impl WavePipe {
             let ta = t + s.tl_delay;
             let (mut lam, mut bet) = match bl_mode {
                 0 => (s.right.read(ta), s.left.read(ta)),
-                1 => (s.right.read_avg(ta - 0.5 * dt, ta + 0.5 * dt), s.left.read_avg(ta - 0.5 * dt, ta + 0.5 * dt)),
+                1 => (
+                    s.right.read_avg(ta - 0.5 * dt, ta + 0.5 * dt),
+                    s.left.read_avg(ta - 0.5 * dt, ta + 0.5 * dt),
+                ),
                 _ => {
                     // triangle centred on ta: mean of this period's box and the last one's
                     let (br, bl_) = (s.right.read_avg(ta, ta + dt), s.left.read_avg(ta, ta + dt));
@@ -463,7 +568,14 @@ impl WavePipe {
                 Bc::Closed => {
                     let a = a_ref * inv;
                     let p = P_ATM * pow_2g_gm1(inv);
-                    (Prim { rho: GAMMA * p / (a * a), u: 0.0, p }, inv)
+                    (
+                        Prim {
+                            rho: GAMMA * p / (a * a),
+                            u: 0.0,
+                            p,
+                        },
+                        inv,
+                    )
                 }
                 Bc::Res { p0, rho0 } => {
                     let f = reservoir_face(interior(inv, a_ref), p0, rho0);
@@ -537,7 +649,11 @@ impl WavePipe {
         // The wall acts on the gas's actual temperature, T_ref * A^2 at the pipe's mean pressure
         // amplitude A, not on the reference temperature (they differ a lot under manifold vacuum).
         let mut t_ref = self.t_ref;
-        let a_mean = 0.25 * (self.segs[0].lam_in + self.segs[0].bet_out + self.segs[ns - 1].lam_out + self.segs[ns - 1].bet_in);
+        let a_mean = 0.25
+            * (self.segs[0].lam_in
+                + self.segs[0].bet_out
+                + self.segs[ns - 1].lam_out
+                + self.segs[ns - 1].bet_in);
         let target = self.t_wall / (a_mean * a_mean).max(0.05);
         let x = heat / self.volume * dt;
         t_ref = target + (t_ref - target) / (1.0 + x + 0.5 * x * x);
@@ -553,11 +669,23 @@ impl WavePipe {
         self.t_ref = t_ref.clamp(250.0, 2500.0);
         let flux = |f: Prim, area: f64| {
             let g = f.flux();
-            EndFlux { mdot: g[0] * area, edot: g[2] * area, q: f.u * area }
+            EndFlux {
+                mdot: g[0] * area,
+                edot: g[2] * area,
+                q: f.u * area,
+            }
         };
         // end states with u along +x
-        let sl = Prim { rho: fl.rho, u: -fl.u, p: fl.p };
-        (flux(fl, self.segs[0].area), flux(fr, self.segs[ns - 1].area), sl, fr)
+        let sl = Prim {
+            rho: fl.rho,
+            u: -fl.u,
+            p: fl.p,
+        };
+        (
+            flux(fl, self.segs[0].area),
+            flux(fr, self.segs[ns - 1].area),
+            sl,
+            fr,
+        )
     }
-
 }

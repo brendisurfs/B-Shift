@@ -41,6 +41,12 @@ macro_rules! define_presets {
 
 include!(concat!(env!("OUT_DIR"), "/presets.rs"));
 
+impl Default for VehiclePreset {
+    fn default() -> Self {
+        Self::Flat8
+    }
+}
+
 pub fn quality(name: &str) -> Quality {
     // Experiments, off unless asked for:
     // "<name>+f" = grid pipes reconstruct and compute fluxes in 32-bit floats (state stays 64-bit)
