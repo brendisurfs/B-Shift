@@ -1,11 +1,11 @@
+pub mod dsp;
 use cpal::{
     Stream,
-    traits::{HostTrait, StreamTrait},
+    traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use ringbuf::traits::Consumer;
-use rodio::DeviceTrait;
 
-pub fn play_audio(mut consumer: ringbuf::HeapCons<f32>) -> anyhow::Result<Stream> {
+pub fn play_engine_audio(mut consumer: ringbuf::HeapCons<f32>) -> anyhow::Result<Stream> {
     let host = cpal::default_host();
     let device = host.default_output_device().expect("some device present");
     tracing::info!("{:?}", device);
@@ -20,15 +20,12 @@ pub fn play_audio(mut consumer: ringbuf::HeapCons<f32>) -> anyhow::Result<Stream
         config.channels
     );
 
-    let stream = device.build_output_stream(
-        config,
-        move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
-            let sample_count = consumer.pop_slice(data);
-            data[sample_count..].fill(0.0);
-        },
-        on_error,
-        None,
-    )?;
+    let on_data = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+        let sample_count = consumer.pop_slice(data);
+        data[sample_count..].fill(0.0);
+    };
+
+    let stream = device.build_output_stream(config, on_data, on_error, None)?;
 
     stream.play()?;
 
